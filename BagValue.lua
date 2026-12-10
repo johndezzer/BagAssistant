@@ -542,47 +542,59 @@ local function ShowPrices()
 		local cb = ContainerFrameCombinedBags
 		local boxed = (cb and cb.jdBoxed and btn:GetParent() == cb)
 			or (btn.jdInBox and bag == ((Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag) or 5))
-		if t then
-			Decorate(label, Group(t, bag, slot), nil, boxed)
-		else
-			-- An empty cell inside a section's columns: the section's frame, faint.
-			Decorate(label, blockOf and bag and blockOf[bag .. ":" .. slot], true, boxed)
-		end
-		-- The strip under every item (the icon sits above it), the price on it
-		-- when it sells.
-		-- None under ammo and shards in the Combined Backpack's rows
-		-- (LayoutCombined: their rows have no room for it).
-		if t and not btn.jdHalf and not btn.jdNoStrip then label.bg:Show() else label.bg:Hide() end
-		-- Dimmed by the bag search: no price on it (user, 2026-12-07); the
-		-- total still counts it.
-		local ov = btn.searchOverlay
-		local filtered = t and (t.isFiltered or (ov and ov.IsShown and ov:IsShown()))
-		if v and v > 0 then
-			local key = bag .. ":" .. slot
-			if not counted[key] then counted[key] = true total = total + v end
-		end
-		if v and v > 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
-			label.fs:SetTextColor(1, 1, 1)
-			FitPrice(btn, label.fs, v)
-			shown[#shown + 1] = label.fs
-			label.fs:Show()
-		elseif v == 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
-			local a = AuctionPrice(t.itemID, t.hyperlink)
-			if a then
-				label.fs:SetTextColor(0.45, 0.8, 1)
-				FitPrice(btn, label.fs, a * (t.stackCount or 1))
-			else
-				label.fs:SetTextColor(1, 1, 1)
-				label.fs:SetText(NO_SALE)
+		-- The game's own layout in combat (LayoutCombined): no strips, frames
+		-- or prices of ours on it; the total still counts everything.
+		local gameLayout = cb and cb.jdGameLayout and btn:GetParent() == cb
+		if gameLayout then
+			HideLabel(label)
+			if v and v > 0 then
+				local key = bag .. ":" .. slot
+				if not counted[key] then counted[key] = true total = total + v end
 			end
-			label.fs:Show()
+			if AuctionHouseAssistant_MarketMark then AuctionHouseAssistant_MarketMark(label, nil) end
 		else
-			label.fs:Hide()
-		end
-		-- Its auction price moved a lot: an arrow in the corner (Auction House
-		-- Assistant's Market.lua, when that addon is on).
-		if AuctionHouseAssistant_MarketMark then
-			AuctionHouseAssistant_MarketMark(label, (t and not filtered and not btn.jdHalf) and t or nil)
+			if t then
+				Decorate(label, Group(t, bag, slot), nil, boxed)
+			else
+				-- An empty cell inside a section's columns: the section's frame, faint.
+				Decorate(label, blockOf and bag and blockOf[bag .. ":" .. slot], true, boxed)
+			end
+			-- The strip under every item (the icon sits above it), the price on it
+			-- when it sells.
+			-- None under ammo and shards in the Combined Backpack's rows
+			-- (LayoutCombined: their rows have no room for it).
+			if t and not btn.jdHalf and not btn.jdNoStrip then label.bg:Show() else label.bg:Hide() end
+			-- Dimmed by the bag search: no price on it (user, 2026-12-07); the
+			-- total still counts it.
+			local ov = btn.searchOverlay
+			local filtered = t and (t.isFiltered or (ov and ov.IsShown and ov:IsShown()))
+			if v and v > 0 then
+				local key = bag .. ":" .. slot
+				if not counted[key] then counted[key] = true total = total + v end
+			end
+			if v and v > 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
+				label.fs:SetTextColor(1, 1, 1)
+				FitPrice(btn, label.fs, v)
+				shown[#shown + 1] = label.fs
+				label.fs:Show()
+			elseif v == 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
+				local a = AuctionPrice(t.itemID, t.hyperlink)
+				if a then
+					label.fs:SetTextColor(0.45, 0.8, 1)
+					FitPrice(btn, label.fs, a * (t.stackCount or 1))
+				else
+					label.fs:SetTextColor(1, 1, 1)
+					label.fs:SetText(NO_SALE)
+				end
+				label.fs:Show()
+			else
+				label.fs:Hide()
+			end
+			-- Its auction price moved a lot: an arrow in the corner (Auction House
+			-- Assistant's Market.lua, when that addon is on).
+			if AuctionHouseAssistant_MarketMark then
+				AuctionHouseAssistant_MarketMark(label, (t and not filtered and not btn.jdHalf) and t or nil)
+			end
 		end
 	end
 	local tl = TotalLabel()
@@ -1565,7 +1577,30 @@ end
 -- the hearthstone one cell left of the grid, outside it; quiver and ammo
 -- pouch slots in rows of their own under the grid.
 local function LayoutCombined(frame)
-	if not (frame and frame:IsShown()) or InCombatLockdown() then return end
+	if not (frame and frame:IsShown()) then return end
+	-- In combat the buttons cannot be moved. If the game has laid them out
+	-- its own way meanwhile (the bag opened, loot came), our labels, frames,
+	-- section borders and price strips would lie over its grid (user,
+	-- 2026-12-09): hidden till combat ends, when ours comes back
+	-- (PLAYER_REGEN_ENABLED).
+	if InCombatLockdown() then
+		local intact = true
+		for _, b in ipairs(FrameButtons(frame)) do
+			if not Ours(b, frame) then intact = false break end
+		end
+		if not intact and not frame.jdGameLayout then
+			frame.jdGameLayout = true
+			for _, l in ipairs(frame.jdLabels or {}) do
+				l:Hide()
+				if l.box then l.box:Hide() end
+			end
+			if frame.jdSnakeF then frame.jdSnakeF:Hide() end
+			frame.jdBoxed = false
+			C_Timer.After(0, function() pcall(RefreshPrices) end)
+		end
+		return
+	end
+	frame.jdGameLayout = nil
 	local btns = FrameButtons(frame)
 	if #btns == 0 then return end
 	local reset = false
