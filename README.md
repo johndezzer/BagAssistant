@@ -8,9 +8,9 @@ For World of Warcraft Forever.
   auction prices under the items, the Total and the order by price come
   from its scans. Without Auctionator only the vendor's prices are shown.
 
-Bag Assistant still loads without it. Also used when installed: **Auction
-House Assistant** (an arrow on items whose auction price is moving) and
-**Scrap** (what it will sell, in the bag's total).
+Bag Assistant still loads without it. Also used when installed: **[Auction
+House Assistant](https://github.com/johndezzer/AuctionHouseAssistant)** (an arrow on items whose auction price is moving) and
+**[Scrap](https://www.curseforge.com/wow/addons/scrap)** (what it will sell, in the bag's total).
 
 ## What it's for
 
@@ -91,5 +91,5 @@ untick it and the bags are the game's own again at once, no reload.
 
 ## Thanks
 
-**Auctionator** by **plusmouse** and **Borjamacare**: the auction prices.
+**[Auctionator](https://www.curseforge.com/wow/addons/auctionator)** by **plusmouse** and **Borjamacare**: the auction prices.
 Thank you!
