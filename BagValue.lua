@@ -1445,6 +1445,7 @@ local function SpreadFrame(frame)
 	frame.jdBaseH = base
 	frame.jdH = base + #tops * STRIP
 	frame:SetHeight(frame.jdH)
+	if ns.bagLift then ns.bagLift(frame) end
 end
 
 local lastLayout
@@ -2001,6 +2002,7 @@ local function LayoutCombined(frame)
 	local tail = (allRows > 0 and short[allRows - 1]) and (STEP - cellH) or 0
 	frame.jdH = base - #ys * pitch + Off(allRows) + shift + bands * BAND + tail
 	frame:SetHeight(frame.jdH)
+	if ns.bagLift then ns.bagLift(frame) end
 	lastLayout = { at = date("%H:%M:%S"), buttons = #btns, gameCols = C, gameRows = #ys, dx = dx,
 		pitch = pitch, rows = rows, extra = #extra, reset = reset, shift = shift, reagent = reagentNote }
 end
@@ -2227,6 +2229,42 @@ local function BagPos()
 	return BagAssistantDB.bagPos
 end
 
+-- The bars at the screen's bottom: a bag that reaches under them is lifted
+-- to sit on them (user, 2026-12-14: the bags lie a strata below them, so
+-- the backpack's end was hidden under the action bar). Not past the top of
+-- the screen; not kept (where it was left stays its place).
+local BOTTOM_BARS = { "MainMenuBar", "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight",
+	"StanceBar", "PetActionBar", "PossessActionBar", "MicroMenuContainer", "BagsBar",
+	"MicroButtonAndBagsBar", "StatusTrackingBarManager" }
+local function Lift(fr)
+	if ns.Off() or not (fr and fr:IsShown()) or InCombatLockdown() then return end
+	local ui = UIParent:GetEffectiveScale()
+	local s = fr:GetEffectiveScale() / ui
+	local left, right, top, bottom = fr:GetLeft(), fr:GetRight(), fr:GetTop(), fr:GetBottom()
+	if s <= 0 or not (left and right and top and bottom) then return end
+	left, right, top, bottom = left * s, right * s, top * s, bottom * s
+	local screenH = UIParent:GetHeight() or 0
+	local barTop
+	for _, name in ipairs(BOTTOM_BARS) do
+		local b = _G[name]
+		if b and b.IsVisible and b:IsVisible() then
+			local bs = b:GetEffectiveScale() / ui
+			local bl, br, bt, bb = b:GetLeft(), b:GetRight(), b:GetTop(), b:GetBottom()
+			if bl and br and bt and bb then
+				bl, br, bt, bb = bl * bs, br * bs, bt * bs, bb * bs
+				-- at the bottom, and under the bag
+				if bb < screenH * 0.35 and br > left and bl < right and (not barTop or bt > barTop) then barTop = bt end
+			end
+		end
+	end
+	if not barTop or bottom >= barTop - 0.5 then return end
+	local newTop = math.min(top + (barTop - bottom), screenH)
+	if newTop <= top + 0.5 then return end
+	fr:ClearAllPoints()
+	fr:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left / s, newTop / s)
+end
+ns.bagLift = function(fr) pcall(Lift, fr) end
+
 local function PlaceMoved(fr)
 	if ns.Off() then return end -- turned off (Options)
 	local name = fr and fr:GetName()
@@ -2236,6 +2274,7 @@ local function PlaceMoved(fr)
 	if s <= 0 then return end
 	fr:ClearAllPoints()
 	fr:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x / s, p.y / s)
+	pcall(Lift, fr)
 end
 ns.bagPlaceMoved = PlaceMoved
 
