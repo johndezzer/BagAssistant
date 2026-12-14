@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+- The bags are laid out in combat too: new loot no longer waits for the fight to end.
+- The Bank tab's slots count as bag slots for other addons: Recipe Assistant's tooltips work there.
 
 - Nothing of ours runs every frame with the bags open: the reagent bag's buttons are kept level with the backpack when it is shown, raised, clicked or laid out again; the tabs and bank view follow the backpack when its strata changes.
 

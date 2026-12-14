@@ -35,7 +35,7 @@ local function Make()
 	label:SetText("Bags by price")
 	local note = f:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
 	note:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -4)
-	note:SetText("On: the bags sort themselves by section and price. Off: the prices stay, nothing moves.")
+	note:SetText("On: the bags are shown by section and price. Off: the game's own order, the prices stay.")
 	sort:SetScript("OnClick", function(self)
 		DB().noBagSort = not self:GetChecked() or nil
 		-- Open bags laid out again right away.

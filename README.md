@@ -47,8 +47,9 @@ right under it:
 **The problem:** loot lands in whatever slot is free, so potions, herbs,
 quest items and gray junk end up mixed together.
 
-**How it's solved:** the bags sort themselves when you open them and when
-loot comes in, one item at a time (never in combat):
+**How it's solved:** the bags show your items in sections, laid out again
+when you open them and when loot comes in. Nothing is moved between slots,
+so it works in combat too:
 
 - **By kind.** Gear, then Use split into Potions, Scrolls and Food & Drink,
   then Crafting split by trade (Herbs, Cloth, Leather, Metal & Stone,
@@ -60,7 +61,7 @@ loot comes in, one item at a time (never in combat):
   auction house or a vendor.
 - **Comp** packs the sections tight, with no gaps between them, for when
   your bags are full.
-- Sorting can be turned off and the prices stay.
+- The sections can be turned off: the game's own order, and the prices stay.
 
 ### The bank, from anywhere
 
