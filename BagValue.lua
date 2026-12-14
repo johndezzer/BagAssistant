@@ -1356,7 +1356,9 @@ end
 -- Room for the price strips: every row of a bag moves down by STRIP times its
 -- number (the top row stays), the bag grows by as much (user, 2026-12-06).
 -- The game lays the buttons out again now and then; each time we read where
--- it put them and redo it. Out of combat only.
+-- it put them and redo it. In combat too (user, 2026-12-14, as Diogen8's
+-- fix in the old addon): the item buttons are not protected, so moving them
+-- is allowed. Sorting still waits for the end of combat.
 local function FrameButtons(frame)
 	local out, seen = {}, {}
 	local function Add(btn)
@@ -1391,7 +1393,7 @@ end
 
 local function SpreadFrame(frame)
 	if ns.Off() then return end -- turned off (Options)
-	if not (frame and frame:IsShown()) or InCombatLockdown() then return end
+	if not (frame and frame:IsShown()) then return end
 	local btns = FrameButtons(frame)
 	if #btns == 0 then return end
 	local allOurs = true
@@ -1700,28 +1702,8 @@ end
 local function LayoutCombined(frame)
 	if ns.Off() then return end -- turned off (Options)
 	if not (frame and frame:IsShown()) then return end
-	-- In combat the buttons cannot be moved. If the game has laid them out
-	-- its own way meanwhile (the bag opened, loot came), our labels, frames,
-	-- section borders and price strips would lie over its grid (user,
-	-- 2026-12-09): hidden till combat ends, when ours comes back
-	-- (PLAYER_REGEN_ENABLED).
-	if InCombatLockdown() then
-		local intact = true
-		for _, b in ipairs(FrameButtons(frame)) do
-			if not Ours(b, frame) then intact = false break end
-		end
-		if not intact and not frame.jdGameLayout then
-			frame.jdGameLayout = true
-			for _, l in ipairs(frame.jdLabels or {}) do
-				l:Hide()
-				if l.box then l.box:Hide() end
-			end
-			if frame.jdSnakeF then frame.jdSnakeF:Hide() end
-			frame.jdBoxed = false
-			C_Timer.After(0, function() pcall(RefreshPrices) end)
-		end
-		return
-	end
+	-- In combat too (user, 2026-12-14): laid out as always, not the game's
+	-- grid under our labels.
 	frame.jdGameLayout = nil
 	local btns = FrameButtons(frame)
 	if #btns == 0 then return end
@@ -2078,7 +2060,6 @@ end
 -- the screen (its buttons are anchored into the backpack).
 local function HideReagentFrame(fr)
 	if ns.Off() then return end -- turned off (Options)
-	if InCombatLockdown() then return end
 	fr:ClearAllPoints()
 	fr:SetPoint("BOTTOMRIGHT", UIParent, "TOPLEFT", -50, 50)
 	if fr.jdReagentBox then fr.jdReagentBox:Hide() end
@@ -2096,7 +2077,7 @@ local OpenReagent
 function OpenReagent()
 	if ns.Off() then return end -- turned off (Options)
 	local cb = ContainerFrameCombinedBags
-	if not (cb and Absorbed()) or InCombatLockdown() or not (IsBagOpen and OpenBag) then return end
+	if not (cb and Absorbed()) or not (IsBagOpen and OpenBag) then return end
 	if IsBagOpen(REAGENT_BAG) then return end
 	cb.jdReagentTries = (cb.jdReagentTries or 0) + 1
 	if cb.jdReagentTries > REAGENT_TRIES then return end
@@ -2121,8 +2102,7 @@ local function KeepReagentLevel(cb)
 	-- window raised over it again, as the game does when the reagent bag is
 	-- opened by hand.
 	local rf = ReagentFrame()
-	if rf and rf:GetFrameStrata() == cb:GetFrameStrata() and rf:GetFrameLevel() <= cb:GetFrameLevel()
-		and not InCombatLockdown() then
+	if rf and rf:GetFrameStrata() == cb:GetFrameStrata() and rf:GetFrameLevel() <= cb:GetFrameLevel() then
 		rf:Raise()
 	end
 	local want, strata = cb:GetFrameLevel() + cb.jdBtnOffset, cb:GetFrameStrata()
