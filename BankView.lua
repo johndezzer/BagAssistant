@@ -395,8 +395,13 @@ local scroll = {}
 local holder, panel, allBox, compactBox
 local tabButtons = {}
 
+-- As in the bag (BagValue Value; user, 2026-12-13): the auction's lowest
+-- for one times the stack, the vendor's when the auction has none. Third
+-- value: true when it is the auction's.
 local function Value(it)
 	if not (it and it.id) then return 0, false end
+	local a = ns.bagAuctionPrice and ns.bagAuctionPrice(it.id, it.link)
+	if a then return a * (it.n or 1), false, true end
 	local p = ns.bagSellPrice and ns.bagSellPrice(it.id)
 	if not p then
 		if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, it.id) end
@@ -509,8 +514,15 @@ local function AllBlocks(C, side)
 		e.g = g
 		e.v = Value(e)
 	end
+	-- Items put first in their section by hand (BagValue Pinned).
+	for _, e in ipairs(list) do
+		local _, at = nil, nil
+		if ns.bagPinned then _, at = ns.bagPinned(e.link) end
+		e.pin = at or 1000
+	end
 	table.sort(list, function(a, b)
 		if a.g ~= b.g then return a.g < b.g end
+		if a.pin ~= b.pin then return a.pin < b.pin end
 		if a.v ~= b.v then return a.v > b.v end
 		if a.id ~= b.id then return a.id < b.id end
 		return (a.link or "") < (b.link or "")
@@ -569,16 +581,11 @@ local TABS = {
 	{ key = "guild", icon = "Interface\\Icons\\INV_Shirt_GuildTabard_01", label = "Guild bank" },
 }
 
-local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG", "TOOLTIP" }
-
--- One strata above the backpack: its buttons, unseen under the view, never
--- take a click.
-local function Above(fr)
-	local s = fr:GetFrameStrata()
-	for i, v in ipairs(STRATA) do
-		if v == s then return STRATA[math.min(i + 1, #STRATA - 1)] end
-	end
-	return "HIGH"
+-- A click on the tabs or the bank view brings the backpack, and them with it
+-- (Restack), over the other windows, as a click on the backpack itself does.
+local function RaiseBag()
+	local cb = ContainerFrameCombinedBags
+	if cb and not InCombatLockdown() then pcall(cb.Raise, cb) end
 end
 
 local function Edges(f, size, layer)
@@ -693,21 +700,16 @@ local function FillCell(b, it)
 	local col = it.q and it.q >= 2 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[it.q]
 	if col then Paint(b.border, col.r, col.g, col.b, 0.9) else Paint(b.border, 0, 0, 0, 0) end
 	b.strip:Show()
-	local v, unknown = Value(it)
+	local v, unknown, fromAH = Value(it)
 	if v > 0 then
-		b.price:SetTextColor(1, 1, 1)
+		-- The auction's price light blue, the vendor's white (BagValue).
+		if fromAH then b.price:SetTextColor(0.45, 0.8, 1) else b.price:SetTextColor(1, 1, 1) end
 		FitPrice(b.price, v)
 		b.price:Show()
 	elseif not unknown and it.id then
-		-- No vendor price: Auctionator's price, light blue; else a dash (BagValue).
-		local a = ns.bagAuctionPrice and ns.bagAuctionPrice(it.id, it.link)
-		if a then
-			b.price:SetTextColor(0.45, 0.8, 1)
-			FitPrice(b.price, a * (it.n or 1))
-		else
-			b.price:SetTextColor(1, 1, 1)
-			b.price:SetText(ns.bagNoSale or "-")
-		end
+		-- Nobody buys it: a dash (BagValue).
+		b.price:SetTextColor(1, 1, 1)
+		b.price:SetText(ns.bagNoSale or "-")
 		b.price:Show()
 	else
 		b.price:Hide()
@@ -776,7 +778,6 @@ end
 local function MakePanel()
 	local cb = ContainerFrameCombinedBags
 	panel = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	panel:SetFrameLevel(50)
 	-- Solid, so nothing behind shows through (user, 2026-12-07).
 	local solid = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
 	solid:SetPoint("TOPLEFT", 4, -4)
@@ -804,6 +805,8 @@ local function MakePanel()
 	panel.blocker:EnableMouse(true)
 	panel.blocker:SetFrameLevel(1)
 	panel.blocker:Hide()
+	panel:SetScript("OnMouseDown", RaiseBag)
+	panel.blocker:SetScript("OnMouseDown", RaiseBag)
 	panel:SetScript("OnShow", function() panel.blocker:Show() end)
 	panel:SetScript("OnHide", function() panel.blocker:Hide() end)
 	panel.title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -861,20 +864,100 @@ local function UpdateTabs()
 	end
 end
 
+-- The tabs and the bank view one strata over the bags, at the bottom of
+-- it (user, 2026-12-12). The bags lie one strata under the game's windows
+-- (BagValue Sink: LOW), so this is the windows' own strata (MEDIUM): over
+-- every part of the bags whatever their levels, so the tabs and All take
+-- their clicks and the unseen backpack's buttons none (three tries at
+-- levels within the bags' strata failed: All took no click); and at the
+-- bottom of it, so any window open with them is drawn over them.
+local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG", "TOOLTIP" }
+local function Above(s)
+	for i, v in ipairs(STRATA) do
+		if v == s then return STRATA[math.min(i + 1, #STRATA - 1)] end
+	end
+	return "MEDIUM"
+end
+
+local stackedAt
+local function Stack()
+	local cb = ContainerFrameCombinedBags
+	if not (holder and cb) then return end
+	local strata = Above(cb:GetFrameStrata())
+	-- A frame and all of it, each child a level over its parent (as made:
+	-- nothing in them sets a level of its own): here a frame's new level
+	-- does not always carry its children along.
+	local function Tree(fr, level)
+		if fr:GetFrameStrata() ~= strata then fr:SetFrameStrata(strata) end
+		if fr:GetFrameLevel() ~= level then fr:SetFrameLevel(level) end
+		for _, c in ipairs({ fr:GetChildren() }) do Tree(c, level + 1) end
+	end
+	-- The blocker under the view, the tabs over the blocker (they lie over
+	-- the backpack's left edge when the view is narrower than it); all low,
+	-- under the windows.
+	if panel then
+		Tree(panel.blocker, 1)
+		Tree(panel, 2)
+	end
+	Tree(holder, 3)
+	stackedAt = strata .. ":" .. (panel and "p" or "")
+end
+
+-- A frame and its parents, strata:level each, for the debug line below.
+local function Describe(fr)
+	if not fr then return "nil" end
+	local parts = {}
+	local p, n = fr, 0
+	while p and n < 4 do
+		parts[#parts + 1] = (p.GetName and p:GetName() or tostring(p.GetObjectType and p:GetObjectType()))
+			.. (p.GetFrameStrata and ("/" .. tostring(p:GetFrameStrata()) .. ":" .. tostring(p:GetFrameLevel())) or "")
+		p = p.GetParent and p:GetParent()
+		n = n + 1
+	end
+	return table.concat(parts, " < ")
+end
+-- A click over the tabs that did not reach them said in chat: which frame
+-- took it (user, 2026-12-12: All took no click). Quiet while they work.
+-- On the game's mouse-down event, not looked for every frame (user,
+-- 2026-12-13).
+local function WatchClick()
+	if not (holder and holder:IsVisible()) then return end
+	if MouseIsOver and MouseIsOver(holder) then
+		local focus
+		if GetMouseFoci then focus = GetMouseFoci()[1] elseif GetMouseFocus then focus = GetMouseFocus() end
+		local p, ours = focus, false
+		while p do
+			if p == holder then ours = true break end
+			p = p.GetParent and p:GetParent()
+		end
+		if not ours and DEFAULT_CHAT_FRAME then
+			DEFAULT_CHAT_FRAME:AddMessage("|cffffd200BA debug:|r the click went to " .. Describe(focus)
+				.. "; All is " .. Describe(allBox))
+		end
+	end
+end
+
+-- The bags' strata changed (sunk, or not yet), or the view made: stacked
+-- again. On the backpack's own strata change (hooked in MakeTabs), not
+-- looked for every frame (user, 2026-12-13).
+local function Restack()
+	if ns.Off() then return end -- turned off (Options)
+	local cb = ContainerFrameCombinedBags
+	if not (holder and cb) then return end
+	if stackedAt ~= Above(cb:GetFrameStrata()) .. ":" .. (panel and "p" or "") then Stack() end
+end
+
 local function Anchor()
+	if ns.Off() then return end -- turned off (Options)
 	local cb = ContainerFrameCombinedBags
 	if not (holder and cb) then return end
 	local s = Scale()
 	holder:SetScale(s)
-	holder:SetFrameStrata(Above(cb))
 	holder:ClearAllPoints()
 	local host = (panel and panel:IsShown()) and panel or cb
 	holder:SetPoint("TOPRIGHT", host, "TOPLEFT", 1, -30)
-	if panel then
-		panel:SetScale(s)
-		panel:SetFrameStrata(Above(cb))
-		panel.blocker:SetFrameStrata(Above(cb))
-	end
+	if panel then panel:SetScale(s) end
+	Stack()
 end
 
 -- Lays out the blocks in the content frame; returns its width and height.
@@ -1179,7 +1262,57 @@ end
 
 -- The reagent bag's own window lies off the screen while its buttons sit in
 -- the backpack: unseen with it (user, 2026-12-07: they showed through).
+-- The unseen backpack's item buttons take no mouse while the bank view or
+-- All lies over it (user, 2026-12-12: a click on All picked up the item
+-- under it, whatever the levels): unseen is not enough, alpha 0 still
+-- clicks. Not in combat (they may not be touched then): the blocker alone.
+local mouseOff = {}
+local function BagButtons(fr)
+	local out, seen = {}, {}
+	local function Add(b)
+		if type(b) == "table" and b.EnableMouse and not seen[b] then
+			seen[b] = true
+			out[#out + 1] = b
+		end
+	end
+	if fr.EnumerateValidItems then
+		local ok, iter, state, start = pcall(fr.EnumerateValidItems, fr)
+		if ok and iter then
+			for _, b in iter, state, start do Add(b) end
+		end
+	end
+	if type(fr.Items) == "table" then
+		for _, b in pairs(fr.Items) do Add(b) end
+	end
+	for _, c in ipairs({ fr:GetChildren() }) do
+		if c.GetBagID or c.jdPrice then Add(c) end
+	end
+	return out
+end
+
+local function BagMouse(on)
+	if InCombatLockdown() then return end
+	if on then
+		for b in pairs(mouseOff) do pcall(b.EnableMouse, b, true) end
+		wipe(mouseOff)
+		return
+	end
+	local frames = { ContainerFrameCombinedBags }
+	for i = 1, (NUM_CONTAINER_FRAMES or 13) do frames[#frames + 1] = _G["ContainerFrame" .. i] end
+	for _, fr in pairs(frames) do
+		if fr and fr:IsShown() then
+			for _, b in ipairs(BagButtons(fr)) do
+				if b:IsMouseEnabled() then
+					mouseOff[b] = true
+					pcall(b.EnableMouse, b, false)
+				end
+			end
+		end
+	end
+end
+
 local function BagAlpha(a)
+	BagMouse(a > 0)
 	local cb = ContainerFrameCombinedBags
 	if cb and cb:IsShown() then cb:SetAlpha(a) end
 	local reagent = (Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag) or 5
@@ -1190,6 +1323,7 @@ local function BagAlpha(a)
 end
 
 local function ShowView()
+	if ns.Off() then return end -- turned off (Options)
 	local cb = ContainerFrameCombinedBags
 	if not (cb and cb:IsShown()) then return end
 	if view == "bag" and not AllOn() then
@@ -1211,6 +1345,17 @@ local function MakeTabs()
 	holder = CreateFrame("Frame", nil, UIParent)
 	holder:SetSize(36, #TABS * 40 + 92)
 	holder:Hide()
+	-- The backpack raised or lowered among the other windows: tabs and bank
+	-- view follow it, when its strata is set and when they show.
+	holder:SetScript("OnShow", function() pcall(Restack) end)
+	local cbf = ContainerFrameCombinedBags
+	if cbf and hooksecurefunc then
+		hooksecurefunc(cbf, "SetFrameStrata", function() if holder:IsShown() then pcall(Restack) end end)
+	end
+	pcall(holder.RegisterEvent, holder, "GLOBAL_MOUSE_DOWN")
+	holder:SetScript("OnEvent", function(_, event, button)
+		if event == "GLOBAL_MOUSE_DOWN" and button == "LeftButton" then pcall(WatchClick) end
+	end)
 	for i, def in ipairs(TABS) do
 		local b = CreateFrame("Button", nil, holder)
 		b.key = def.key
@@ -1227,6 +1372,7 @@ local function MakeTabs()
 		b.edges = Edges(b, 2)
 		b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 		b:SetScript("OnClick", function()
+			RaiseBag()
 			view = def.key
 			local ok, err = pcall(ShowView)
 			if not ok then Report("BankView tab", err) end
@@ -1293,6 +1439,7 @@ local function Wire()
 	if not cb then return end
 	MakeTabs()
 	cb:HookScript("OnShow", function()
+		if ns.Off() then return end -- turned off (Options)
 		holder:Show()
 		local ok, err = pcall(ShowView)
 		if not ok then Report("BankView show", err) end
@@ -1304,18 +1451,32 @@ local function Wire()
 		if panel then panel:Hide() end
 		holder:Hide()
 		cb:SetAlpha(1)
+		BagMouse(true)
 	end)
 	hooksecurefunc(cb, "SetScale", function() pcall(Anchor) end)
-	cb:HookScript("OnSizeChanged", function() pcall(Redraw) end)
-	if cb:IsShown() then
+	cb:HookScript("OnSizeChanged", function()
+		if not ns.Off() then pcall(Redraw) end
+	end)
+	if cb:IsShown() and not ns.Off() then
 		holder:Show()
 		pcall(ShowView)
 	end
 end
 
+-- Turned off (Options): tabs and bank view gone, the backpack seen again.
+-- Turned on: they come back as the bags open again (BagValue reopens them).
+ns.OnToggle(function(off)
+	if not off then return end
+	view = "bag"
+	if panel then panel:Hide() end
+	if holder then holder:Hide() end
+	BagAlpha(1)
+end)
+
 -- ------------------------------------------------------------ events
 local redrawPending
 local function SoonRedraw()
+	if ns.Off() then return end -- turned off (Options)
 	if redrawPending or not (panel and panel:IsShown()) then return end
 	redrawPending = true
 	C_Timer.After(0.3, function()
@@ -1335,11 +1496,16 @@ end
 
 local PI = Enum and Enum.PlayerInteractionType
 f:SetScript("OnEvent", function(_, event, arg)
+	-- Turned off (Options): nothing kept, nothing shown; the hooks still go
+	-- in at login, for turning on again.
+	if ns.Off() and event ~= "PLAYER_LOGIN" then return end
 	local ok, err = pcall(function()
 		if event == "PLAYER_LOGIN" then
 			Wire()
 			if BankPanel and BankPanel.SelectTab then
-				hooksecurefunc(BankPanel, "SelectTab", function() SoonSaveBank(0.3) end)
+				hooksecurefunc(BankPanel, "SelectTab", function()
+					if not ns.Off() then SoonSaveBank(0.3) end
+				end)
 			end
 		elseif event == "BANKFRAME_OPENED" or (event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and PI and arg == PI.Banker) then
 			bankOpen = true

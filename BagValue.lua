@@ -1,7 +1,8 @@
 -- Bag value (user, 2026-12-06):
---  * With the bags open every item shows what it sells for at a vendor (whole
---    stack) on a strip at its bottom, and the bag's bottom line the sum of all.
---    (First only while Alt was held; always on since the user asked.)
+--  * With the bags open every item shows what its whole stack is worth on a
+--    strip at its bottom, and the bag's bottom line the sum of all. (First
+--    only while Alt was held; always on since the user asked.) By the
+--    auction since 2026-12-13, the vendor's price when it has none (Value).
 --  * The items sort themselves, the most valuable stack first, the cheapest last,
 --    when the bags open or loot arrives. One move at a time, waiting for the game
 --    to unlock each slot; stops in combat or if you pick something up.
@@ -158,6 +159,22 @@ local HEARTHSTONE = 6948
 -- under the grid). The quiver's and pouch's empty slots go into Ammo, the
 -- soul bag's into Shards, as the reagent bag's go into Crafting.
 local GROUP_AMMO, GROUP_SOUL = 2.3, 2.6
+-- Use split up (UseRank): potions, scrolls, food and drink, before the rest
+-- of Use.
+local GROUP_POTION, GROUP_SCROLL, GROUP_FOOD = 1.4, 1.5, 1.6
+-- Crafting split up by the game's own trade goods subclass (user,
+-- 2026-12-12; the server has them: Herb, Cloth, Cooking...): after Ammo and
+-- Shards, before the rest of Crafting.
+local GROUP_HERB, GROUP_CLOTH, GROUP_LEATHER, GROUP_METAL = 2.71, 2.72, 2.73, 2.74
+local GROUP_COOK, GROUP_ELEMENT, GROUP_ENCHANT, GROUP_PARTS = 2.75, 2.76, 2.77, 2.78
+-- Trade goods subclasses: 1 parts, 2 explosives, 3 devices, 5 cloth,
+-- 6 leather, 7 metal and stone, 8 cooking, 9 herb, 10 elemental,
+-- 12 enchanting; 0 and 11 (other): the rest of Crafting.
+local TRADE_GROUP = {
+	[1] = GROUP_PARTS, [2] = GROUP_PARTS, [3] = GROUP_PARTS,
+	[5] = GROUP_CLOTH, [6] = GROUP_LEATHER, [7] = GROUP_METAL, [8] = GROUP_COOK,
+	[9] = GROUP_HERB, [10] = GROUP_ELEMENT, [12] = GROUP_ENCHANT,
+}
 -- Their bags hold nothing else: no other empty slots drawn among them (user,
 -- 2026-12-07: a 14-slot soul bag showed a 15th cell).
 local function OwnSlots(g) return g == GROUP_AMMO or g == GROUP_SOUL end
@@ -192,8 +209,8 @@ end
 local function ClassOf(id)
 	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
 	if not instant then return end
-	local ok, classID = pcall(function() return select(6, instant(id)) end)
-	if ok then return classID end
+	local ok, classID, subID = pcall(function() return select(6, instant(id)) end)
+	if ok then return classID, subID end
 end
 
 local function IsCraftingReagent(id)
@@ -223,8 +240,70 @@ local function IsCrate(t)
 	return (name and name:find("Waylaid Crate", 1, true) == 1) and true or false
 end
 
+-- Use split in sections of their own (user, 2026-12-12: "potions, scrolls,
+-- food and drink instead of one"): 1 potions, elixirs and flasks, 2 scrolls,
+-- 3 food and drink, 4 the rest (Use). By the consumable subclass (1 potion, 2
+-- elixir, 3 flask, 4 scroll, 5 food and drink); the old game files most of
+-- them under 0, so by name too, and food and drink by the spell they cast.
+local useRank = {}
+local POTION_WORDS = { "Potion", "Elixir", "Flask", "Draught", "Tonic", "Philter" }
+local function UseRank(id, link)
+	if not id then return 4 end
+	local r = useRank[id]
+	if r then return r end
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	local sub
+	if instant then
+		local ok, v = pcall(function() return select(7, instant(id)) end)
+		if ok then sub = v end
+	end
+	local name = link and link:match("%[(.-)%]")
+	local potion = sub == 1 or sub == 2 or sub == 3
+	if not potion and name then
+		for _, w in ipairs(POTION_WORDS) do
+			if name:find(w, 1, true) then potion = true break end
+		end
+	end
+	local spell
+	if GetItemSpell then
+		local ok, v = pcall(GetItemSpell, id)
+		if ok then spell = v end
+	end
+	if potion then
+		r = 1
+	elseif sub == 4 or (name and name:find("^Scroll of ")) then
+		r = 2
+	elseif sub == 5 or spell == "Food" or spell == "Drink" or spell == "Food & Drink" or spell == "Refreshment" then
+		r = 3
+	else
+		r = 4
+	end
+	-- Kept once sure: not "the rest" while the item's data may still load.
+	if r < 4 or (name and spell) then useRank[id] = r end
+	return r
+end
+
+-- Items put in a section by hand, first in it, in this order (user,
+-- 2026-12-12: the campfire kit into Cooking, first; then the flint and the
+-- wood a campfire takes). Returns the section and the place.
+local PINNED = {
+	{ "Basic Campfire Kit", GROUP_COOK },
+	{ "Flint and Tinder", GROUP_COOK },
+	{ "Simple Wood", GROUP_COOK },
+}
+local PIN = {}
+for i, p in ipairs(PINNED) do PIN[p[1]] = { g = p[2], at = i } end
+local function Pinned(link)
+	local name = link and link:match("%[(.-)%]")
+	local p = name and PIN[name]
+	if p then return p.g, p.at end
+end
+ns.bagPinned = Pinned
+
 local function Group(t, bag, slot)
 	if IsHearthstone(t.itemID) then return GROUP_HOME end
+	local pin = Pinned(t.hyperlink)
+	if pin then return pin end
 	if t.itemID == SOUL_SHARD then return GROUP_SOUL end
 	-- Incendicite Ore: Other, by hand (user, 2026-12-08); the game calls it
 	-- a quest item.
@@ -234,29 +313,45 @@ local function Group(t, bag, slot)
 	-- Waylaid Crates are filled with crafting goods: Crafting, not Use
 	-- (user, 2026-12-07).
 	if IsCrate(t) then return GROUP_CRAFT end
-	local class = ClassOf(t.itemID)
+	local class, sub = ClassOf(t.itemID)
 	if class == 6 then return GROUP_AMMO end
 	if class == 2 or class == 4 then return GROUP_GEAR end
-	if class == 0 then return GROUP_USE end
+	if class == 0 then
+		local r = UseRank(t.itemID, t.hyperlink)
+		return r == 1 and GROUP_POTION or r == 2 and GROUP_SCROLL or r == 3 and GROUP_FOOD or GROUP_USE
+	end
 	if class == 9 then return GROUP_RECIPE end
-	if class == 5 or class == 7 or IsCraftingReagent(t.itemID) then return GROUP_CRAFT end
+	if class == 7 and TRADE_GROUP[sub] then return TRADE_GROUP[sub] end
 	-- Ore the game files under something else (Incendicite Ore): Crafting
-	-- too (user, 2026-12-07).
+	-- too (user, 2026-12-07), with metal and stone.
 	local name = t.hyperlink and t.hyperlink:match("%[(.-)%]")
-	if name and name:find(" Ore$") then return GROUP_CRAFT end
+	if name and name:find(" Ore$") then return GROUP_METAL end
+	if class == 5 or class == 7 or IsCraftingReagent(t.itemID) then return GROUP_CRAFT end
 	return GROUP_ITEM
 end
 
 ns.bagGroup = Group
+
 
 -- Section colours: one frame per section in the Combined
 -- Backpack (ShowLabels); in single bags a frame and tint per item. Scrap's
 -- items get a dark veil.
 local LOOK = {
 	[GROUP_GEAR] = { color = { 1, 0.55, 0.1 }, tint = 0.15 },
+	[GROUP_POTION] = { color = { 1, 0.4, 0.5 }, tint = 0.15 },
+	[GROUP_SCROLL] = { color = { 0.75, 0.75, 1 }, tint = 0.15 },
+	[GROUP_FOOD] = { color = { 0.55, 0.85, 0.3 }, tint = 0.15 },
 	[GROUP_USE] = { color = { 0.2, 0.9, 0.85 }, tint = 0.15 },
 	[GROUP_AMMO] = { color = { 0.85, 0.7, 0.45 }, tint = 0.15 },
 	[GROUP_SOUL] = { color = { 0.95, 0.35, 0.65 }, tint = 0.15 },
+	[GROUP_HERB] = { color = { 0.4, 0.85, 0.55 }, tint = 0.15 },
+	[GROUP_CLOTH] = { color = { 0.85, 0.85, 0.95 }, tint = 0.12 },
+	[GROUP_LEATHER] = { color = { 0.75, 0.55, 0.35 }, tint = 0.15 },
+	[GROUP_METAL] = { color = { 0.65, 0.7, 0.75 }, tint = 0.12 },
+	[GROUP_COOK] = { color = { 1, 0.65, 0.45 }, tint = 0.15 },
+	[GROUP_ELEMENT] = { color = { 0.45, 0.8, 1 }, tint = 0.15 },
+	[GROUP_ENCHANT] = { color = { 0.7, 0.5, 1 }, tint = 0.15 },
+	[GROUP_PARTS] = { color = { 0.9, 0.75, 0.3 }, tint = 0.15 },
 	[GROUP_CRAFT] = { color = { 0.35, 0.6, 1 }, tint = 0.18 },
 	[GROUP_RECIPE] = { color = { 0.85, 0.4, 1 }, tint = 0.15 },
 	-- Everything without a section of its own: "Other", white (user, 2026-12-07).
@@ -454,6 +549,7 @@ local BAG_SCALE = 1.15
 local BAG_SIZE = 0.85
 
 local function ScaleBags()
+	if ns.Off() then return end -- turned off (Options)
 	local frames = { ContainerFrameCombinedBags }
 	for i = 1, (NUM_CONTAINER_FRAMES or 13) do frames[#frames + 1] = _G["ContainerFrame" .. i] end
 	for _, fr in pairs(frames) do
@@ -494,7 +590,13 @@ end
 -- No vendor price: the auction price Auctionator keeps (one item), shown
 -- light blue; none either: a grey dash, it does not sell (user, 2026-12-07:
 -- "where is the price?").
+-- Auction House Assistant's own full scans first (user, 2026-12-12: away
+-- from Auctionator's scan), Auctionator's when it has none.
 local function AuctionPrice(id, link)
+	if id and AuctionHouseAssistant_Price then
+		local okA, a = pcall(AuctionHouseAssistant_Price, id)
+		if okA and type(a) == "number" and a > 0 then return a end
+	end
 	local api = Auctionator and Auctionator.API and Auctionator.API.v1
 	if not api then return end
 	local ok, p
@@ -507,6 +609,18 @@ local function AuctionPrice(id, link)
 	if ok and type(p) == "number" and p > 0 then return p end
 end
 ns.bagAuctionPrice = AuctionPrice
+
+-- What a stack is worth (user, 2026-12-13: "everything by the auction"): the
+-- lowest buyout for one in Auctionator's last scan, times the stack; the
+-- vendor's price when the auction has none. The strip, the Total and the
+-- sort all go by it; Scrap's sum stays the vendor's (JunkValue). Second
+-- value: true when it is the auction's. 0 when nobody buys it, nil while
+-- the vendor price is still loading.
+local function Value(t)
+	local a = AuctionPrice(t.itemID, t.hyperlink)
+	if a then return a * (t.stackCount or 1), true end
+	return StackValue(t), false
+end
 local NO_SALE = "|cff808080-|r"
 ns.bagNoSale = NO_SALE
 
@@ -537,7 +651,8 @@ local function ShowPrices()
 		local bag, slot = BagOf(btn), btn:GetID()
 		local t = bag and slot and Item(bag, slot)
 		local label = PriceLabel(btn)
-		local v = t and StackValue(t)
+		local v, fromAH
+		if t then v, fromAH = Value(t) end
 		if t and not v then unknown = true end
 		local cb = ContainerFrameCombinedBags
 		local boxed = (cb and cb.jdBoxed and btn:GetParent() == cb)
@@ -572,20 +687,15 @@ local function ShowPrices()
 				local key = bag .. ":" .. slot
 				if not counted[key] then counted[key] = true total = total + v end
 			end
+			-- The auction's price light blue, the vendor's white (Value).
 			if v and v > 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
-				label.fs:SetTextColor(1, 1, 1)
+				if fromAH then label.fs:SetTextColor(0.45, 0.8, 1) else label.fs:SetTextColor(1, 1, 1) end
 				FitPrice(btn, label.fs, v)
 				shown[#shown + 1] = label.fs
 				label.fs:Show()
 			elseif v == 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
-				local a = AuctionPrice(t.itemID, t.hyperlink)
-				if a then
-					label.fs:SetTextColor(0.45, 0.8, 1)
-					FitPrice(btn, label.fs, a * (t.stackCount or 1))
-				else
-					label.fs:SetTextColor(1, 1, 1)
-					label.fs:SetText(NO_SALE)
-				end
+				label.fs:SetTextColor(1, 1, 1)
+				label.fs:SetText(NO_SALE)
 				label.fs:Show()
 			else
 				label.fs:Hide()
@@ -610,6 +720,7 @@ end
 
 -- Always on while the bags are open (user, 2026-12-06: not only with Alt).
 local function RefreshPrices()
+	if ns.Off() then return end -- turned off (Options)
 	if #BagFrames() > 0 then
 		ShowPrices()
 	elseif shownPrices then
@@ -666,6 +777,10 @@ end
 
 local function ItemOrder(a, b)
 	if a.g ~= b.g then return a.g < b.g end
+	local _, pa = Pinned(a.t.hyperlink)
+	local _, pb = Pinned(b.t.hyperlink)
+	pa, pb = pa or 1000, pb or 1000
+	if pa ~= pb then return pa < pb end
 	if a.v ~= b.v then return a.v > b.v end
 	if a.t.itemID ~= b.t.itemID then return a.t.itemID < b.t.itemID end
 	if (a.t.stackCount or 1) ~= (b.t.stackCount or 1) then return (a.t.stackCount or 1) > (b.t.stackCount or 1) end
@@ -808,7 +923,7 @@ function Plan(stopOnLock)
 			if g == GROUP_HOME then
 				if homeCell and not homeTaken then homeTaken = true else g = GROUP_ITEM end
 			end
-			items[#items + 1] = { t = t, v = StackValue(t) or -1, key = Key(t), g = g }
+			items[#items + 1] = { t = t, v = Value(t) or -1, key = Key(t), g = g }
 		end
 	end
 	table.sort(items, ItemOrder)
@@ -957,6 +1072,7 @@ end
 
 local autoPending
 local function SoonAutoSort(delay)
+	if ns.Off() then return end -- turned off (Options)
 	if autoPending or sorting then return end
 	autoPending = true
 	C_Timer.After(delay or 0.6, function()
@@ -990,7 +1106,7 @@ VisualPlan = function()
 				if t then
 					local g = Group(t, bag, slot)
 					if g == GROUP_HOME then g = GROUP_ITEM end
-					items[#items + 1] = { cell = cell, t = t, v = StackValue(t) or -1, key = Key(t), g = g }
+					items[#items + 1] = { cell = cell, t = t, v = Value(t) or -1, key = Key(t), g = g }
 				elseif soul then
 					soulEmpty[#soulEmpty + 1] = cell
 				else
@@ -1007,7 +1123,7 @@ VisualPlan = function()
 						home = cell
 					else
 						if g == GROUP_HOME then g = GROUP_ITEM end
-						items[#items + 1] = { cell = cell, t = t, v = StackValue(t) or -1, key = Key(t), g = g }
+						items[#items + 1] = { cell = cell, t = t, v = Value(t) or -1, key = Key(t), g = g }
 					end
 				else
 					empties[#empties + 1] = cell
@@ -1026,7 +1142,7 @@ VisualPlan = function()
 			if t then
 				local g = Group(t, REAGENT_BAG, slot)
 				if g == GROUP_HOME then g = GROUP_ITEM end
-				items[#items + 1] = { cell = cell, t = t, v = StackValue(t) or -1, key = Key(t), g = g }
+				items[#items + 1] = { cell = cell, t = t, v = Value(t) or -1, key = Key(t), g = g }
 			else
 				reagentEmpty[#reagentEmpty + 1] = cell
 			end
@@ -1274,6 +1390,7 @@ local function Ours(btn, frame)
 end
 
 local function SpreadFrame(frame)
+	if ns.Off() then return end -- turned off (Options)
 	if not (frame and frame:IsShown()) or InCombatLockdown() then return end
 	local btns = FrameButtons(frame)
 	if #btns == 0 then return end
@@ -1334,7 +1451,11 @@ local lastLayout
 -- colour (user, 2026-12-07).
 LABEL_H = 12
 local LABEL_TEXT = {
-	[GROUP_GEAR] = "Gear", [GROUP_USE] = "Use", [GROUP_CRAFT] = "Crafting", [GROUP_RECIPE] = "Recipes",
+	[GROUP_GEAR] = "Gear", [GROUP_POTION] = "Potions", [GROUP_SCROLL] = "Scrolls",
+	[GROUP_FOOD] = "Food & Drink", [GROUP_USE] = "Use",
+	[GROUP_HERB] = "Herbs", [GROUP_CLOTH] = "Cloth", [GROUP_LEATHER] = "Leather",
+	[GROUP_METAL] = "Metal & Stone", [GROUP_COOK] = "Cooking", [GROUP_ELEMENT] = "Elemental",
+	[GROUP_ENCHANT] = "Enchanting", [GROUP_PARTS] = "Parts", [GROUP_CRAFT] = "Crafting", [GROUP_RECIPE] = "Recipes",
 	[GROUP_AMMO] = "Ammo", [GROUP_SOUL] = "Shards",
 	[GROUP_ITEM] = "Other", [GROUP_QUEST] = "Quest", [GROUP_JUNK] = "Scrap",
 	[GROUP_FREE] = "Empty",
@@ -1577,6 +1698,7 @@ end
 -- the hearthstone one cell left of the grid, outside it; quiver and ammo
 -- pouch slots in rows of their own under the grid.
 local function LayoutCombined(frame)
+	if ns.Off() then return end -- turned off (Options)
 	if not (frame and frame:IsShown()) then return end
 	-- In combat the buttons cannot be moved. If the game has laid them out
 	-- its own way meanwhile (the bag opened, loot came), our labels, frames,
@@ -1675,6 +1797,9 @@ local function LayoutCombined(frame)
 	if sb and sb:IsVisible() and fl and ft and sb:GetLeft() and sb:GetRight() and sb:GetTop() then
 		local k = (sb:GetEffectiveScale() or 1) / (frame:GetEffectiveScale() or 1)
 		sb.jdOrigH = sb.jdOrigH or sb:GetHeight()
+		-- The game's own size and places, put back when turned off (GameBags).
+		sb.jdOrigW = sb.jdOrigW or sb:GetWidth()
+		if ns.SavePoints then ns.SavePoints(sb) ns.SavePoints(BagItemAutoSortButton) end
 		-- Where the game put it, unless the place is our own.
 		local p, rel, rp, px, py = sb:GetPoint(1)
 		local mine = sb.jdMine and sb:GetNumPoints() == 1 and p == "TOPLEFT" and rel == frame and rp == "TOPLEFT"
@@ -1860,6 +1985,7 @@ local function LayoutCombined(frame)
 		-- show and click, and these, not its children, stayed under its
 		-- background (user, 2026-12-08: holes in Crafting, the buttons there).
 		frame.jdReagentBtns, frame.jdBtnOffset = rbtns, level - frame:GetFrameLevel()
+		if ns.bagKeepReagent then ns.bagKeepReagent() end
 		for _, b in ipairs(rbtns) do
 			local s = pos[REAGENT_BAG .. ":" .. b:GetID()]
 			b.jdInBox = true
@@ -1901,6 +2027,7 @@ end
 -- all its slots, like the Crafting section of the Combined Backpack, no frame
 -- per item (user, 2026-12-07).
 local function BoxReagentBag(frame)
+	if ns.Off() then return end -- turned off (Options)
 	local btns = FrameButtons(frame)
 	local isReagent = #btns > 0
 	for _, b in ipairs(btns) do
@@ -1950,6 +2077,7 @@ end
 -- The reagent bag's window, while its slots are in the Combined Backpack: off
 -- the screen (its buttons are anchored into the backpack).
 local function HideReagentFrame(fr)
+	if ns.Off() then return end -- turned off (Options)
 	if InCombatLockdown() then return end
 	fr:ClearAllPoints()
 	fr:SetPoint("BOTTOMRIGHT", UIParent, "TOPLEFT", -50, 50)
@@ -1966,6 +2094,7 @@ end
 local REAGENT_TRIES = 10
 local OpenReagent
 function OpenReagent()
+	if ns.Off() then return end -- turned off (Options)
 	local cb = ContainerFrameCombinedBags
 	if not (cb and Absorbed()) or InCombatLockdown() or not (IsBagOpen and OpenBag) then return end
 	if IsBagOpen(REAGENT_BAG) then return end
@@ -1982,8 +2111,10 @@ function OpenReagent()
 end
 
 -- The reagent bag's buttons in the backpack at its buttons' level and
--- strata, every frame while it is open: a few numbers compared.
+-- strata, whenever the backpack can have moved among the windows (see the
+-- hooks where this is called).
 local function KeepReagentLevel(cb)
+	if ns.Off() then return end -- turned off (Options)
 	local list = cb.jdReagentBtns
 	if not list or not cb.jdBtnOffset then return end
 	-- The backpack raised over the reagent window (opened, clicked): the
@@ -2007,6 +2138,7 @@ local function KeepReagentLevel(cb)
 end
 
 local function SpreadRows()
+	if ns.Off() then return end -- turned off (Options)
 	OpenReagent()
 	for _, fr in ipairs(BagFrames()) do
 		local ok, err
@@ -2040,11 +2172,14 @@ local function ShowAgain()
 end
 
 local function SoonSpread()
+	if ns.Off() then return end -- turned off (Options)
 	if spreadPending then return end
 	spreadPending = true
 	C_Timer.After(0, function()
 		spreadPending = false
 		local ok, err = pcall(SpreadRows)
+		-- SinkBags is defined further down: through ns.
+		if ok and ns.bagSink then ok, err = pcall(ns.bagSink) end
 		if ok then ok, err = pcall(RefreshPrices) end
 		ShowAgain()
 		if not ok and BagAssistant_ReportError then BagAssistant_ReportError("BagValue spread", err) end
@@ -2054,6 +2189,7 @@ ns.bagRelayout = SoonSpread
 
 -- ------------------------------------------------------------ wiring
 local function OnBagShow(fr)
+	if ns.Off() then return end -- turned off (Options)
 	pcall(ScaleBags)
 	if fr and fr.SetAlpha and not hiddenTill[fr] then
 		hiddenTill[fr] = true
@@ -2070,6 +2206,7 @@ local function OnBagShow(fr)
 end
 
 local function OnBagHide()
+	if ns.Off() then return end -- turned off (Options)
 	C_Timer.After(0, function()
 		if #BagFrames() == 0 then
 			HidePrices()
@@ -2111,6 +2248,7 @@ local function BagPos()
 end
 
 local function PlaceMoved(fr)
+	if ns.Off() then return end -- turned off (Options)
 	local name = fr and fr:GetName()
 	local p = name and BagPos()[name]
 	if not p then return end
@@ -2122,6 +2260,7 @@ end
 ns.bagPlaceMoved = PlaceMoved
 
 local function PlaceAllMoved()
+	if ns.Off() then return end -- turned off (Options)
 	local frames = { ContainerFrameCombinedBags }
 	for i = 1, (NUM_CONTAINER_FRAMES or 13) do frames[#frames + 1] = _G["ContainerFrame" .. i] end
 	for _, fr in pairs(frames) do
@@ -2219,12 +2358,14 @@ local function MakeMovable(fr)
 	fr:SetMovable(true)
 	fr:RegisterForDrag("LeftButton")
 	fr:HookScript("OnDragStart", function(self)
+		if ns.Off() then return end -- turned off (Options)
 		-- Kept on screen while dragged only: the reagent bag is put off
 		-- screen to hide it (HideReagentFrame).
 		self:SetClampedToScreen(true)
 		if self:IsMovable() then pcall(self.StartMoving, self) end
 	end)
 	fr:HookScript("OnDragStop", function(self)
+		if ns.Off() then return end
 		self:StopMovingOrSizing()
 		self:SetClampedToScreen(false)
 		-- Ours to keep, not the game's layout cache.
@@ -2238,31 +2379,45 @@ local function MakeMovable(fr)
 	-- The bag settings menu on a right click (user, 2026-12-08: a left one
 	-- on the title opened it and the window would not drag). The game routes
 	-- a press anywhere on the title bar to the portrait's dropdown.
-	local function RightOnly(_, button, event)
-		return event == "GLOBAL_MOUSE_DOWN" and button == "RightButton"
+	-- Turned off (Options): the game's own handling, kept as it was.
+	local function RightOnly(orig)
+		return function(self, button, event, ...)
+			if ns.Off() then
+				if orig then return orig(self, button, event, ...) end
+				return false
+			end
+			return event == "GLOBAL_MOUSE_DOWN" and button == "RightButton"
+		end
 	end
 	local portrait = fr.PortraitButton
 	if portrait and portrait.RegisterForMouse then
 		portrait:RegisterForMouse("RightButtonDown", "RightButtonUp")
-		portrait.HandlesGlobalMouseEvent = RightOnly
+		portrait.HandlesGlobalMouseEvent = RightOnly(portrait.HandlesGlobalMouseEvent)
 	end
 	for _, child in ipairs({ fr:GetChildren() }) do
 		if child.routeToSibling == "PortraitButton" and child.GetRouteSibling then
-			child:SetScript("OnMouseDown", function(self, button)
+			local origDown = child:GetScript("OnMouseDown")
+			child:SetScript("OnMouseDown", function(self, button, ...)
+				if ns.Off() then
+					if origDown then return origDown(self, button, ...) end
+					return
+				end
 				if button ~= "RightButton" then return end
 				local p = self:GetRouteSibling()
 				if p and DropdownButtonMixin and DropdownButtonMixin.OnMouseDown_Intrinsic then
 					DropdownButtonMixin.OnMouseDown_Intrinsic(p, button)
 				end
 			end)
-			child.HandlesGlobalMouseEvent = RightOnly
+			child.HandlesGlobalMouseEvent = RightOnly(child.HandlesGlobalMouseEvent)
 			-- A drag on the title bar moves the window.
 			child:RegisterForDrag("LeftButton")
 			child:SetScript("OnDragStart", function(self)
+				if ns.Off() then return end
 				local h = fr:GetScript("OnDragStart")
 				if h then h(fr) end
 			end)
 			child:SetScript("OnDragStop", function(self)
+				if ns.Off() then return end
 				local h = fr:GetScript("OnDragStop")
 				if h then h(fr) end
 			end)
@@ -2270,11 +2425,45 @@ local function MakeMovable(fr)
 	end
 end
 
+-- The bags under every window (user, 2026-12-12: the backpack, opened after
+-- the auction house, lay over its price history): one strata lower than the
+-- game's windows, so any window open with them is drawn over them. Their
+-- prices, labels, borders, tabs and bank view are theirs and go with them
+-- (children; the reagent buttons and BankView follow the backpack's strata).
+-- Not in combat: their buttons cannot be touched then; again after it.
+local BAG_STRATA = "LOW"
+local function Sink(f)
+	if ns.Off() then return end -- turned off (Options)
+	if not f or InCombatLockdown() then return end
+	if f:GetFrameStrata() ~= BAG_STRATA then pcall(f.SetFrameStrata, f, BAG_STRATA) end
+	-- Its item buttons too: they may keep a strata of their own, over the
+	-- window's (user, 2026-12-12: the tabs' All, over the bag, took no
+	-- click). The game's own put back when turned off (GameBags).
+	if f:IsShown() then
+		for _, b in ipairs(FrameButtons(f)) do
+			local s = b:GetFrameStrata()
+			if s ~= BAG_STRATA then
+				b.jdGameStrata = b.jdGameStrata or s
+				pcall(b.SetFrameStrata, b, BAG_STRATA)
+			end
+		end
+	end
+end
+
+local function SinkBags()
+	Sink(ContainerFrameCombinedBags)
+	for i = 1, (NUM_CONTAINER_FRAMES or 13) do Sink(_G["ContainerFrame" .. i]) end
+end
+ns.bagSink = SinkBags
+
 local function WatchBagFrames()
 	local frames = { ContainerFrameCombinedBags }
 	for i = 1, (NUM_CONTAINER_FRAMES or 13) do frames[#frames + 1] = _G["ContainerFrame" .. i] end
 	for _, f in pairs(frames) do
 		if f then
+			f.jdGameStrata = f.jdGameStrata or f:GetFrameStrata()
+			Sink(f)
+			f:HookScript("OnShow", Sink)
 			pcall(MakeMovable, f)
 			-- Opaque (user, 2026-12-08: the quest tracker behind showed
 			-- through): a black base under the frame's own background.
@@ -2285,10 +2474,11 @@ local function WatchBagFrames()
 			-- of the game's dark background.
 			local pic = f:CreateTexture(nil, "BACKGROUND", nil, -7)
 			if ns.QuestBgTexture then ns.QuestBgTexture(pic) else pic:SetColorTexture(0, 0, 0, 0) end
+			f.jdLook = { base = base, pic = pic }
 			if f.Bg then
 				base:SetAllPoints(f.Bg)
 				pic:SetAllPoints(f.Bg)
-				f.Bg:SetAlpha(0)
+				if not ns.Off() then f.Bg:SetAlpha(0) end
 			else
 				base:SetPoint("TOPLEFT", 4, -20)
 				base:SetPoint("BOTTOMRIGHT", -4, 4)
@@ -2314,11 +2504,29 @@ local function WatchBagFrames()
 		-- backpack after its OnShow, over a reagent window opened in it, and
 		-- that window's buttons stayed under the backpack's background.
 		ContainerFrameCombinedBags:HookScript("OnShow", function() C_Timer.After(0, OpenReagent) end)
-		ContainerFrameCombinedBags:HookScript("OnUpdate", function(self)
-			if Absorbed() then pcall(KeepReagentLevel, self) end
-		end)
+		-- The reagent buttons kept level with the backpack when it can have
+		-- moved: shown (the game raises it after its OnShow), raised, its
+		-- strata set, any click (a click raises a window), laid out again.
+		-- Not every frame (user, 2026-12-13).
+		local cb = ContainerFrameCombinedBags
+		local function Keep()
+			if cb:IsShown() and Absorbed() then pcall(KeepReagentLevel, cb) end
+		end
+		local function KeepSoon()
+			C_Timer.After(0, Keep)
+			C_Timer.After(0.1, Keep)
+		end
+		ns.bagKeepReagent = KeepSoon
+		cb:HookScript("OnShow", KeepSoon)
+		hooksecurefunc(cb, "Raise", KeepSoon)
+		hooksecurefunc(cb, "SetFrameStrata", KeepSoon)
+		hooksecurefunc(cb, "SetFrameLevel", KeepSoon)
+		local clicks = CreateFrame("Frame")
+		pcall(clicks.RegisterEvent, clicks, "GLOBAL_MOUSE_DOWN")
+		clicks:SetScript("OnEvent", function() if cb:IsShown() then KeepSoon() end end)
 		ContainerFrameCombinedBags:HookScript("OnHide", function(self)
 			self.jdReagentTries = nil
+			if ns.Off() then return end
 			if NumSlots(REAGENT_BAG) > 0 and IsBagOpen and CloseBag and IsBagOpen(REAGENT_BAG) then
 				pcall(CloseBag, REAGENT_BAG)
 			end
@@ -2332,8 +2540,127 @@ local function WatchBagFrames()
 	end
 end
 
+-- ------------------------------------------------------------ off and on
+-- Turned off in the options (Guard.lua ns.SetOff): every entry point above
+-- returns at once; here all of ours comes off the bags, and the game lays
+-- them out again as it opens them. Turned on: ours back, bags opened again.
+local function SavePoints(fr)
+	if not fr or fr.jdGamePts then return end
+	local pts = {}
+	for i = 1, fr:GetNumPoints() do pts[#pts + 1] = { fr:GetPoint(i) } end
+	fr.jdGamePts = pts
+end
+ns.SavePoints = SavePoints
+
+local function RestorePoints(fr)
+	if not (fr and fr.jdGamePts and #fr.jdGamePts > 0) then return end
+	fr:ClearAllPoints()
+	for _, pt in ipairs(fr.jdGamePts) do pcall(fr.SetPoint, fr, unpack(pt)) end
+end
+
+local function AllBagFrames()
+	local list = {}
+	if ContainerFrameCombinedBags then list[#list + 1] = ContainerFrameCombinedBags end
+	for i = 1, (NUM_CONTAINER_FRAMES or 13) do
+		local f = _G["ContainerFrame" .. i]
+		if f then list[#list + 1] = f end
+	end
+	return list
+end
+
+local function Look(f, on)
+	if f.jdLook then
+		f.jdLook.base:SetShown(on)
+		f.jdLook.pic:SetShown(on)
+	end
+	if f.Bg then f.Bg:SetAlpha(on and 0 or 1) end
+end
+
+local function GameBags()
+	if sorting then StopSort() end
+	HidePrices()
+	wipe(hiddenTill)
+	for _, f in ipairs(AllBagFrames()) do
+		Look(f, false)
+		for _, l in ipairs(f.jdLabels or {}) do
+			l:Hide()
+			if l.box then l.box:Hide() end
+		end
+		if f.jdSnakeF then f.jdSnakeF:Hide() end
+		if f.jdReagentBox then f.jdReagentBox:Hide() end
+		f.jdBoxed, f.jdGameLayout, f.jdReagentBtns = false, nil, nil
+		if f.jdScaled then
+			f:SetScale(f.jdGame or 1)
+			f.jdScaled, f.jdGame = nil, nil
+		end
+		f:SetAlpha(1)
+		if f.jdGameStrata and f:GetFrameStrata() ~= f.jdGameStrata then f:SetFrameStrata(f.jdGameStrata) end
+		local btns = FrameButtons(f)
+		if type(f.Items) == "table" then
+			for _, b in pairs(f.Items) do btns[#btns + 1] = b end
+		end
+		for _, b in ipairs(btns) do
+			if type(b) == "table" and b.SetScale then
+				if b.jdHalf then b:SetScale(1) b.jdHalf = nil end
+				if b.jdGone then b:SetAlpha(1) b.jdGone = nil end
+				if b.jdGameStrata then
+					b:SetFrameStrata(b.jdGameStrata)
+					b.jdGameStrata = nil
+				end
+				b.jdMine, b.jdInBox, b.jdNoStrip = nil, nil, nil
+			end
+		end
+	end
+	local sb = BagItemSearchBox
+	if sb and sb.jdOrigH then
+		RestorePoints(sb)
+		if sb.jdOrigW then sb:SetWidth(sb.jdOrigW) end
+		sb:SetHeight(sb.jdOrigH)
+		for _, key in ipairs({ "Left", "Middle", "Right" }) do
+			if sb[key] and sb[key].SetHeight then sb[key]:SetHeight(sb.jdOrigH) end
+		end
+		sb.jdMine, sb.jdGame = nil, nil
+	end
+	RestorePoints(BagItemAutoSortButton)
+	if resetBtn then resetBtn:Hide() end
+end
+
+local function OurBags()
+	for _, f in ipairs(AllBagFrames()) do
+		Look(f, true)
+		Sink(f)
+	end
+end
+
+-- The open bags shut and opened again: the game lays them out afresh, and
+-- ours follows if on.
+local function Reopen()
+	local open = #BagFrames() > 0
+	if not (open and CloseAllBags and OpenAllBags) then return end
+	CloseAllBags()
+	C_Timer.After(0, function() pcall(OpenAllBags) end)
+end
+
+local function Toggle(off)
+	-- Not in combat: the bags' buttons cannot be touched then.
+	if InCombatLockdown() then
+		local w = CreateFrame("Frame")
+		w:RegisterEvent("PLAYER_REGEN_ENABLED")
+		w:SetScript("OnEvent", function(self)
+			self:UnregisterAllEvents()
+			if ns.Off() == off then pcall(Toggle, off) end
+		end)
+		return
+	end
+	if off then GameBags() else OurBags() end
+	Reopen()
+end
+ns.OnToggle(Toggle)
+ns.bagGameLook = GameBags
+
 local pendingRefresh
 local function SoonRefresh()
+	if ns.Off() then return end -- turned off (Options)
 	if pendingRefresh then return end
 	pendingRefresh = true
 	C_Timer.After(0.1, function()
@@ -2353,7 +2680,11 @@ BagAssistant_Short = Short
 -- 2026-12-07): settings, the layout, every item with its section, value and
 -- wanted place, which items are not where they should be, the sort log.
 local GROUP_NAME = { [0] = "home", "gear", "use", "craft", "recipe", "other", "quest", "junk",
-	[GROUP_AMMO] = "ammo", [GROUP_SOUL] = "shards" }
+	[GROUP_AMMO] = "ammo", [GROUP_SOUL] = "shards",
+	[GROUP_POTION] = "potion", [GROUP_SCROLL] = "scroll", [GROUP_FOOD] = "food",
+	[GROUP_HERB] = "herb", [GROUP_CLOTH] = "cloth", [GROUP_LEATHER] = "leather", [GROUP_METAL] = "metal",
+	[GROUP_COOK] = "cooking", [GROUP_ELEMENT] = "elemental", [GROUP_ENCHANT] = "enchanting",
+	[GROUP_PARTS] = "parts" }
 
 local function ItemName(t)
 	local name = t.hyperlink and t.hyperlink:match("%[(.-)%]")
@@ -2398,8 +2729,18 @@ local function Dump()
 				local where = not p and "NOT PLACED" or p.home and "home" or ("r" .. p.row .. " c" .. p.col)
 				if t then
 					local g = Group(t, bag, slot)
-					list[#list + 1] = string.format("%s %s x%d %s %s at %s", key, ItemName(t), t.stackCount or 1,
-						GROUP_NAME[g] or tostring(g), tostring(StackValue(t)), where)
+					-- The game's class and subclass of it (user, 2026-12-12: can
+					-- Crafting be split further by what the game knows?).
+					local cls = ""
+					local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+					if instant then
+						local ok, _, iType, iSub, _, _, classID, subID = pcall(instant, t.itemID)
+						if ok then
+							cls = string.format(" [%s/%s %s:%s]", tostring(iType), tostring(iSub), tostring(classID), tostring(subID))
+						end
+					end
+					list[#list + 1] = string.format("%s %s x%d %s %s at %s%s", key, ItemName(t), t.stackCount or 1,
+						GROUP_NAME[g] or tostring(g), tostring(StackValue(t)), where, cls)
 				else
 					list[#list + 1] = string.format("%s empty (%s) at %s", key, tostring(GROUP_NAME[blockOf[key]] or "-"), where)
 				end
@@ -2458,7 +2799,9 @@ f:SetScript("OnEvent", function(_, event)
 		if event == "PLAYER_LOGIN" then
 			-- Always the Combined Backpack (user, 2026-12-08): the separate
 			-- bags piled up over the screen. Turned back on at every login.
-			if C_CVar and C_CVar.GetCVarBool and not C_CVar.GetCVarBool("combinedBags") then
+			if ns.Off() then
+				-- Turned off (Options): the game's own choice.
+			elseif C_CVar and C_CVar.GetCVarBool and not C_CVar.GetCVarBool("combinedBags") then
 				pcall(C_CVar.SetCVar, "combinedBags", "1")
 			elseif not C_CVar and GetCVarBool and not GetCVarBool("combinedBags") then
 				pcall(SetCVar, "combinedBags", "1")
@@ -2471,8 +2814,11 @@ f:SetScript("OnEvent", function(_, event)
 				BagAssistantDB.bagSortOn1 = true
 			end
 			WatchBagFrames()
+			-- Turned off before this login: the game's look from the start.
+			if ns.Off() then GameBags() end
 			if type(UpdateContainerFrameAnchors) == "function" then
 				hooksecurefunc("UpdateContainerFrameAnchors", function()
+					SinkBags()
 					pcall(ScaleBags)
 					PlaceAllMoved()
 					local rf = Absorbed() and ReagentFrame()
@@ -2506,9 +2852,37 @@ f:SetScript("OnEvent", function(_, event)
 			if event == "BAG_UPDATE_DELAYED" and not sorting then SoonAutoSort() end
 		else
 			-- Combat over, a vendor or mailbox closed: catch up, out of sight.
+			SinkBags()
 			SoonSpread()
 			SoonAutoSort(1)
 		end
 	end)
 	if not ok and BagAssistant_ReportError then BagAssistant_ReportError("BagValue", err) end
 end)
+
+-- ------------------------------------------------------------ Sell Price
+-- The game's own "Sell Price" line off the item tooltips (user, 2026-12-13):
+-- the whole stack's price is under the item in the bag already. Back when
+-- the addon is turned off (Options). The money line is the tooltip's own
+-- OnTooltipAddMoney script: ours in its place, so nothing of ours runs
+-- inside the game's tooltip code; only on a client without that script,
+-- the tooltip data's SellPrice line skipped.
+do
+	local function Hidden() return not ns.Off() end
+	local swapped = false
+	for _, tip in ipairs({ GameTooltip, ItemRefTooltip }) do
+		if tip and tip.HasScript and tip:HasScript("OnTooltipAddMoney") then
+			local orig = tip:GetScript("OnTooltipAddMoney")
+			tip:SetScript("OnTooltipAddMoney", function(self, ...)
+				if not Hidden() and orig then return orig(self, ...) end
+			end)
+			swapped = true
+		end
+	end
+	if not swapped and TooltipDataProcessor and TooltipDataProcessor.AddLinePreCall
+		and Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.SellPrice then
+		TooltipDataProcessor.AddLinePreCall(Enum.TooltipDataLineType.SellPrice, function()
+			if Hidden() then return true end
+		end)
+	end
+end

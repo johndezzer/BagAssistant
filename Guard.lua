@@ -15,6 +15,27 @@ local SKIP = {  }
 local IsLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
 ns.off = IsLoaded and IsLoaded(OLD) and true or false
 
+-- Turned off in its options (user, 2026-12-12: "other addons just turn off
+-- when unticked"): loaded, but every hook, event and timer of it returns at
+-- once, and each file puts the game's own look back (ns.OnToggle). No
+-- reload; it stays in the options to be turned on again.
+function ns.Off()
+	return type(_G[DB_NAME]) == "table" and _G[DB_NAME].disabled == true
+end
+
+local toggles = {}
+-- fn(off): called when the addon is turned off (true) or on (false).
+function ns.OnToggle(fn) toggles[#toggles + 1] = fn end
+
+function ns.SetOff(off)
+	if type(_G[DB_NAME]) ~= "table" then _G[DB_NAME] = {} end
+	_G[DB_NAME].disabled = off and true or nil
+	for _, fn in ipairs(toggles) do
+		local ok, err = pcall(fn, off and true or false)
+		if not ok and BagAssistant_ReportError then BagAssistant_ReportError("Toggle", err) end
+	end
+end
+
 local function Copy(v)
 	if type(v) ~= "table" then return v end
 	local t = {}

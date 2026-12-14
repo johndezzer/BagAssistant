@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Nothing of ours runs every frame with the bags open: the reagent bag's buttons are kept level with the backpack when it is shown, raised, clicked or laid out again; the tabs and bank view follow the backpack when its strata changes.
+
+- Prices by the auction: under each item the stack at the lowest auction price for one (Auctionator's last scan), light blue; the vendor's price, white, only when the auction has none. The Total and the order inside each section go by it too, in the bag and in the Bank, Guild bank and All tabs. The Scrap sum stays the vendor's.
+
+- The game's own "Sell Price" line is gone from item tooltips: the stack's price is under the item in the bag. It comes back when Bag Assistant is turned off.
+- "Bag Assistant on" tick at the top of its options: untick it and the addon stops right away, no reload: the bags are the game's own again (no prices, tabs, sorting, Max button), and it stays in the options to be ticked on again. "Bags by price" now lays the open bags out again at once too.
+- The bags lie under every window now, the auction house's among them, however late they were opened: one layer lower than the game's windows. Their tabs (Bag, Bank, Guild bank, All, Comp) and the bank view sit just over them, under any window. The bag's own buttons under the bank view take no click.
+- Use split into sections of their own, each with its label and colour: Potions (potions, elixirs, flasks), Scrolls, Food & Drink, then Use for the rest; by price inside each. In the bag and in All.
+- Crafting split the same way, by the game's own kind of trade goods: Herbs, Cloth, Leather, Metal & Stone, Cooking, Elemental, Enchanting, Parts, then Crafting for the rest (reagents, crates, other goods).
+
 ## 0.5.0
 
 - Bag Assistant is now its own addon, split out of John Dezzer's Adventurer Assistant.

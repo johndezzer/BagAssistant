@@ -159,6 +159,7 @@ local function MakeMaxButton()
 	end)
 	b:SetScript("OnLeave", GameTooltip_Hide)
 	maxButton = b
+	b:SetShown(not ns.Off())
 end
 
 -- ------------------------------------------------------------ Ctrl + click in bags
@@ -183,6 +184,7 @@ local function PreClick(btn, button)
 end
 
 local function PostClick(btn, button)
+	if ns.Off() then return end -- turned off (Options)
 	if button ~= "LeftButton" or not IsControlKeyDown() or not MailOpen() then return end
 	-- The game's own Ctrl-click opens the dressing room for gear: undo that here.
 	if DressUpFrame and DressUpFrame:IsShown() and not dressUpWasShown then
@@ -244,6 +246,11 @@ local function WatchBagFrames()
 		if f then f:HookScript("OnShow", OnShow) end
 	end
 end
+
+-- Turned off (Options): no Max button; Ctrl + click is the game's again.
+ns.OnToggle(function(off)
+	if maxButton then maxButton:SetShown(not off) end
+end)
 
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")

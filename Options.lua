@@ -15,8 +15,21 @@ local function Make()
 	head:SetPoint("TOPLEFT", 16, -16)
 	head:SetText("Bag Assistant")
 
+	-- The whole addon off and on again, right away, no reload (user,
+	-- 2026-12-12: "other addons just turn off when unticked"; turned off in
+	-- the AddOns list it vanished from here too): every part of it stops and
+	-- the bags are the game's own (Guard.lua ns.SetOff).
+	local power = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+	power:SetPoint("TOPLEFT", head, "BOTTOMLEFT", -4, -14)
+	local plabel = f:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+	plabel:SetPoint("LEFT", power, "RIGHT", 4, 1)
+	plabel:SetText("Bag Assistant on")
+	local pnote = f:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+	pnote:SetPoint("TOPLEFT", plabel, "BOTTOMLEFT", 0, -4)
+	pnote:SetText("Off: the bags are the game's own, no prices, no tabs, nothing of this addon.")
+
 	local sort = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-	sort:SetPoint("TOPLEFT", head, "BOTTOMLEFT", -4, -14)
+	sort:SetPoint("TOPLEFT", power, "BOTTOMLEFT", 0, -30)
 	local label = f:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 	label:SetPoint("LEFT", sort, "RIGHT", 4, 1)
 	label:SetText("Bags by price")
@@ -25,16 +38,30 @@ local function Make()
 	note:SetText("On: the bags sort themselves by section and price. Off: the prices stay, nothing moves.")
 	sort:SetScript("OnClick", function(self)
 		DB().noBagSort = not self:GetChecked() or nil
+		-- Open bags laid out again right away.
+		if ns.bagRelayout then ns.bagRelayout() end
+	end)
+	local function SortEnabled(on)
+		if on then sort:Enable() else sort:Disable() end
+		label:SetFontObject(on and "GameFontHighlight" or "GameFontDisable")
+	end
+	power:SetScript("OnClick", function(self)
+		local on = self:GetChecked() and true or false
+		if ns.SetOff then ns.SetOff(not on) end
+		SortEnabled(on)
 	end)
 
 	local ah = f:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 	ah:SetPoint("TOPLEFT", sort, "BOTTOMLEFT", 4, -24)
 
 	f:SetScript("OnShow", function()
+		local on = not (ns.Off and ns.Off())
+		power:SetChecked(on)
+		SortEnabled(on)
 		sort:SetChecked(not DB().noBagSort)
 		local IsLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
-		local on = IsLoaded and IsLoaded("Auctionator")
-		ah:SetText("Auctionator: " .. (on and "|cff66ff66on|r, auction prices shown"
+		local ahOn = IsLoaded and IsLoaded("Auctionator")
+		ah:SetText("Auctionator: " .. (ahOn and "|cff66ff66on|r, auction prices shown"
 			or "|cffff6060off|r, vendor prices only"))
 	end)
 
