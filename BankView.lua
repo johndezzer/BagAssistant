@@ -777,7 +777,9 @@ end
 
 local function MakePanel()
 	local cb = ContainerFrameCombinedBags
-	panel = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	-- Named so other addons can tell its slots are bag slots (Recipe
+	-- Assistant: its tables without Alt in bags, user 2026-12-14).
+	panel = CreateFrame("Frame", "BagAssistantBankView", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
 	-- Solid, so nothing behind shows through (user, 2026-12-07).
 	local solid = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
 	solid:SetPoint("TOPLEFT", 4, -4)
