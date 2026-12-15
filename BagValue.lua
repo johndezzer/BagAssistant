@@ -2104,6 +2104,13 @@ local function KeepReagentLevel(cb)
 	-- window raised over it again, as the game does when the reagent bag is
 	-- opened by hand.
 	local rf = ReagentFrame()
+	-- The reagent window and its parent in the backpack's strata, whichever
+	-- it is (Options: bags over other addons), or its buttons lie under it.
+	if rf and not InCombatLockdown() then
+		for _, f in ipairs({ ContainerFrameContainer, rf }) do
+			if f and f:GetFrameStrata() ~= cb:GetFrameStrata() then pcall(f.SetFrameStrata, f, cb:GetFrameStrata()) end
+		end
+	end
 	if rf and rf:GetFrameStrata() == cb:GetFrameStrata() and rf:GetFrameLevel() <= cb:GetFrameLevel() then
 		rf:Raise()
 	end
@@ -2450,10 +2457,17 @@ end
 -- prices, labels, borders, tabs and bank view are theirs and go with them
 -- (children; the reagent buttons and BankView follow the backpack's strata).
 -- Not in combat: their buttons cannot be touched then; again after it.
-local BAG_STRATA = "LOW"
+-- Or, ticked in the options (BagAssistantDB.bagsOnTop; user, 2026-12-14:
+-- VuhDo's frames and ForeverAuras' icons lay over the bags), one strata over
+-- the game's windows: over other addons' frames, and over the auction house
+-- or a vendor open with them too.
+local function BagStrata()
+	return (type(BagAssistantDB) == "table" and BagAssistantDB.bagsOnTop) and "HIGH" or "LOW"
+end
 local function Sink(f)
 	if ns.Off() then return end -- turned off (Options)
 	if not f or InCombatLockdown() then return end
+	local BAG_STRATA = BagStrata()
 	if f:GetFrameStrata() ~= BAG_STRATA then pcall(f.SetFrameStrata, f, BAG_STRATA) end
 	-- Its item buttons too: they may keep a strata of their own, over the
 	-- window's (user, 2026-12-12: the tabs' All, over the bag, took no
