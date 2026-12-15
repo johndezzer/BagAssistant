@@ -2449,11 +2449,12 @@ end
 -- game's windows, so any window open with them is drawn over them. Their
 -- prices, labels, borders, tabs and bank view are theirs and go with them
 -- (children; the reagent buttons and BankView follow the backpack's strata).
--- Not in combat: their buttons cannot be touched then; again after it.
+-- In combat too, as their layout (user, 2026-12-15: a bag opened in a fight
+-- kept the game's strata): the item buttons are not protected.
 local BAG_STRATA = "LOW"
 local function Sink(f)
 	if ns.Off() then return end -- turned off (Options)
-	if not f or InCombatLockdown() then return end
+	if not f then return end
 	if f:GetFrameStrata() ~= BAG_STRATA then pcall(f.SetFrameStrata, f, BAG_STRATA) end
 	-- Its item buttons too: they may keep a strata of their own, over the
 	-- window's (user, 2026-12-12: the tabs' All, over the bag, took no
