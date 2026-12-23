@@ -87,7 +87,7 @@ the slots are full. Bound items are skipped.
 
 ### Turning it off
 
-A **Bag Assistant on** tick in Esc > Options > AddOns > Bag Assistant:
+**The addon is on**: a tick in Esc > Options > AddOns > Bag Assistant:
 untick it and the bags are the game's own again at once, no reload.
 
 ## Thanks

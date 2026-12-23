@@ -1563,7 +1563,9 @@ local function ShowSnake(frame, pos, x0, Y, dx, w, step, band, btnLevel, short, 
 		f.edges, f.strips = {}, {}
 		frame.jdSnakeF = f
 	end
-	f:SetFrameLevel((btnLevel or frame:GetFrameLevel()) + 1)
+	-- Over the price strips (PriceLabel: the button's level + 5), or they cover
+	-- the bottom line and leave only bits of it between the cells.
+	f:SetFrameLevel((btnLevel or frame:GetFrameLevel()) + 6)
 	local grid = {}
 	for _, v in pairs(pos) do
 		if v.col and v.g then grid[v.row * 1000 + v.col] = v end
@@ -1989,7 +1991,11 @@ local function LayoutCombined(frame)
 	-- The last row with no price strip (Empty, Quest): the strip's room kept
 	-- under it all the same, the Total row not right on it (user, 2026-12-08).
 	local tail = (allRows > 0 and short[allRows - 1]) and (STEP - cellH) or 0
-	frame.jdH = base - #ys * pitch + Off(allRows) + shift + bands * BAND + tail
+	-- The game's grid has a gap between its rows but none under the last:
+	-- #ys * pitch takes one too many, given back here, and 3 more for the
+	-- section's border, so the last prices stay off the money line.
+	local under = pitch - cellH + 3
+	frame.jdH = base - #ys * pitch + Off(allRows) + shift + bands * BAND + tail + under
 	frame:SetHeight(frame.jdH)
 	if ns.bagLift then ns.bagLift(frame) end
 	lastLayout = { at = date("%H:%M:%S"), buttons = #btns, gameCols = C, gameRows = #ys, dx = dx,
