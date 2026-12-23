@@ -1,5 +1,5 @@
--- Esc > Options > AddOns > Bag Assistant: the bags' sorting on or off, and
--- whether Auctionator is there for the auction prices.
+-- Esc > Options > AddOns > Bag Assistant: the bags' sorting on or off, over
+-- other addons or not, and whether Auctionator is there for the auction prices.
 local _, ns = ...
 if ns.off then return end -- the old addon is on (Guard.lua)
 
@@ -41,9 +41,26 @@ local function Make()
 		-- Open bags laid out again right away.
 		if ns.bagRelayout then ns.bagRelayout() end
 	end)
+	-- Over other addons' frames (user, 2026-12-14: VuhDo and ForeverAuras
+	-- lay over the bags); then the game's windows open with them lie under
+	-- them too.
+	local top = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+	top:SetPoint("TOPLEFT", sort, "BOTTOMLEFT", 0, -30)
+	local tlabel = f:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+	tlabel:SetPoint("LEFT", top, "RIGHT", 4, 1)
+	tlabel:SetText("Bags over other addons")
+	local tnote = f:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+	tnote:SetPoint("TOPLEFT", tlabel, "BOTTOMLEFT", 0, -4)
+	tnote:SetText("On: over raid frames and aura icons, and over the auction house or a vendor open with them.")
+	top:SetScript("OnClick", function(self)
+		DB().bagsOnTop = self:GetChecked() or nil
+		if ns.bagSink then pcall(ns.bagSink) end
+		if ns.bagKeepReagent then pcall(ns.bagKeepReagent) end
+	end)
 	local function SortEnabled(on)
-		if on then sort:Enable() else sort:Disable() end
+		if on then sort:Enable() top:Enable() else sort:Disable() top:Disable() end
 		label:SetFontObject(on and "GameFontHighlight" or "GameFontDisable")
+		tlabel:SetFontObject(on and "GameFontHighlight" or "GameFontDisable")
 	end
 	power:SetScript("OnClick", function(self)
 		local on = self:GetChecked() and true or false
@@ -52,13 +69,14 @@ local function Make()
 	end)
 
 	local ah = f:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-	ah:SetPoint("TOPLEFT", sort, "BOTTOMLEFT", 4, -24)
+	ah:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 4, -24)
 
 	f:SetScript("OnShow", function()
 		local on = not (ns.Off and ns.Off())
 		power:SetChecked(on)
 		SortEnabled(on)
 		sort:SetChecked(not DB().noBagSort)
+		top:SetChecked(DB().bagsOnTop and true or false)
 		local IsLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
 		local ahOn = IsLoaded and IsLoaded("AuctionHouseAssistant")
 		ah:SetText("Auction House Assistant: " .. (ahOn and "|cff66ff66on|r, auction prices shown"
