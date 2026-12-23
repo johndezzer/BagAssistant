@@ -590,28 +590,17 @@ end
 -- No vendor price: the auction price Auctionator keeps (one item), shown
 -- light blue; none either: a grey dash, it does not sell (user, 2026-12-07:
 -- "where is the price?").
--- Auction House Assistant's own full scans first (user, 2026-12-12: away
--- from Auctionator's scan), Auctionator's when it has none.
+-- Auction House Assistant's price only (user, 2026-12-21: its median from
+-- the last look, less 1 copper; "no Auctionator"): none, the vendor's.
 local function AuctionPrice(id, link)
-	if id and AuctionHouseAssistant_Price then
-		local okA, a = pcall(AuctionHouseAssistant_Price, id)
-		if okA and type(a) == "number" and a > 0 then return a end
-	end
-	local api = Auctionator and Auctionator.API and Auctionator.API.v1
-	if not api then return end
-	local ok, p
-	if link and api.GetAuctionPriceByItemLink then
-		ok, p = pcall(api.GetAuctionPriceByItemLink, "BagAssistant", link)
-	end
-	if not (ok and type(p) == "number" and p > 0) and id and api.GetAuctionPriceByItemID then
-		ok, p = pcall(api.GetAuctionPriceByItemID, "BagAssistant", id)
-	end
-	if ok and type(p) == "number" and p > 0 then return p end
+	if not AuctionHouseAssistant_Price then return end
+	local ok, a = pcall(AuctionHouseAssistant_Price, id, link)
+	if ok and type(a) == "number" and a > 0 then return a end
 end
 ns.bagAuctionPrice = AuctionPrice
 
 -- What a stack is worth (user, 2026-12-13: "everything by the auction"): the
--- lowest buyout for one in Auctionator's last scan, times the stack; the
+-- auction price for one (AuctionPrice), times the stack; the
 -- vendor's price when the auction has none. The strip, the Total and the
 -- sort all go by it; Scrap's sum stays the vendor's (JunkValue). Second
 -- value: true when it is the auction's. 0 when nobody buys it, nil while

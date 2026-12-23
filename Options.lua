@@ -60,8 +60,8 @@ local function Make()
 		SortEnabled(on)
 		sort:SetChecked(not DB().noBagSort)
 		local IsLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
-		local ahOn = IsLoaded and IsLoaded("Auctionator")
-		ah:SetText("Auctionator: " .. (ahOn and "|cff66ff66on|r, auction prices shown"
+		local ahOn = IsLoaded and IsLoaded("AuctionHouseAssistant")
+		ah:SetText("Auction House Assistant: " .. (ahOn and "|cff66ff66on|r, auction prices shown"
 			or "|cffff6060off|r, vendor prices only"))
 	end)
 
