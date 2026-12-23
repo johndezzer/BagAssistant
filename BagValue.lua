@@ -2091,9 +2091,14 @@ local function KeepReagentLevel(cb)
 	if not list or not cb.jdBtnOffset then return end
 	-- The backpack raised over the reagent window (opened, clicked): the
 	-- window raised over it again, as the game does when the reagent bag is
-	-- opened by hand.
+	-- opened by hand. Every time, not only when its level is not above the
+	-- backpack's (user, 2026-12-15: after Clean Up or a looted clam the
+	-- reagent cells were empty, the window at level 2 over the backpack's 1):
+	-- of two windows in one strata the one raised last is drawn on top,
+	-- whatever their levels; the buttons' levels, places and textures were
+	-- the same before and after.
 	local rf = ReagentFrame()
-	if rf and rf:GetFrameStrata() == cb:GetFrameStrata() and rf:GetFrameLevel() <= cb:GetFrameLevel() then
+	if rf and rf:GetFrameStrata() == cb:GetFrameStrata() then
 		rf:Raise()
 	end
 	local want, strata = cb:GetFrameLevel() + cb.jdBtnOffset, cb:GetFrameStrata()
