@@ -2,6 +2,14 @@
 
 ## 0.6.0
 
+- The bag window, the bank tabs too, is never shorter than the four icons at its side.
+- The reagent bag never opens as a window of its own: its slot in the bag bar opens the backpack on the Reagents tab; a second click shuts it.
+- 10 slots in a row, the window as wide as they are, its tabs equally wide; the slots and the icons at the bag's side as big as the game's own.
+- The Bank, Guild bank and All in one windows can be dragged by their title, in combat too; the bag moves with them.
+- No Total in the bag, the bank and the guild bank any more. Scrap's sum and your money stay.
+- A Recipes tab in the bag, after Materials: recipes no longer lie in Other.
+- A Reagents tab in the bag: all that is in the reagent bag, and its empty slots. Shown only with a reagent bag on.
+- After the items, faint empty slots to the end of the row (a row of them when it is full).
 - The bags are laid out in combat too: new loot no longer waits for the fight to end.
 - The Bank tab's slots count as bag slots for other addons: Recipe Assistant's tooltips work there.
 

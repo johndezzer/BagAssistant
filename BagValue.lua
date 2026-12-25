@@ -82,9 +82,10 @@ local function Short(c, drop)
 	return out
 end
 
-local function Coins(c)
-	if GetCoinTextureString then return GetCoinTextureString(c) end
-	return Short(c)
+-- The same for the money line: coins as big as the game's own on the right,
+-- a space after each, or it stuck to the next number (user, 2026-12-25).
+local function Coins(c, drop)
+	return (Short(c, drop):gsub(":0:0:1:0|t", ":17:17:2:0|t "):gsub(" $", ""))
 end
 
 -- ------------------------------------------------------------ bag buttons
@@ -178,10 +179,6 @@ local TRADE_GROUP = {
 -- Their bags hold nothing else: no other empty slots drawn among them (user,
 -- 2026-12-07: a 14-slot soul bag showed a 15th cell).
 local function OwnSlots(g) return g == GROUP_AMMO or g == GROUP_SOUL end
--- The empty slots left after the sections' last rows are filled: a section
--- of their own at the bottom (user, 2026-12-08: "whose slots are these?").
--- No item is ever put in it.
-local GROUP_FREE = 8
 local SOUL_SHARD = 6265
 
 local function IsJunk(t, bag, slot)
@@ -334,7 +331,7 @@ ns.bagGroup = Group
 
 
 -- Section colours: one frame per section in the Combined
--- Backpack (ShowLabels); in single bags a frame and tint per item. Scrap's
+-- Backpack (ShowSnake); in single bags a frame and tint per item. Scrap's
 -- items get a dark veil.
 local LOOK = {
 	[GROUP_GEAR] = { color = { 1, 0.55, 0.1 }, tint = 0.15 },
@@ -358,17 +355,20 @@ local LOOK = {
 	[GROUP_ITEM] = { color = { 0.85, 0.85, 0.85 }, tint = 0.08 },
 	[GROUP_QUEST] = { color = { 1, 0.82, 0 }, tint = 0.15 },
 	[GROUP_JUNK] = { color = { 0.75, 0.2, 0.2 }, veil = 0.45 },
-	[GROUP_FREE] = { color = { 0.5, 0.5, 0.5 }, tint = 0.05 },
 }
 ns.bagLook = LOOK
 
 -- ------------------------------------------------------------ prices
 local shownPrices = false
-local totalText
+local scrapText
 
 -- Height of the price strip under each cell; the rows of the bag are pushed
 -- apart by as much (SpreadRows below).
 local STRIP = 12
+-- No prices on the slots (user, 2026-12-25): on hover only, in the item's
+-- tooltip. Scrap at the bottom stays; no Total (user, 2026-12-25). ROOM: a price strip's height.
+local PRICES = false
+local ROOM = PRICES and STRIP - 1 or 0
 
 local function PriceLabel(btn)
 	if btn.jdPrice then return btn.jdPrice end
@@ -395,7 +395,7 @@ local function PriceLabel(btn)
 	dim:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
 	dim:Hide()
 	local edges = {}
-	local low = -(STRIP - 1)
+	local low = -ROOM
 	for i, pts in ipairs({
 		{ "TOPLEFT", 0, "TOPRIGHT", 0, true }, { "BOTTOMLEFT", low, "BOTTOMRIGHT", low, true },
 		{ "TOPLEFT", 0, "BOTTOMLEFT", low, false }, { "TOPRIGHT", 0, "BOTTOMRIGHT", low, false },
@@ -412,7 +412,7 @@ local function PriceLabel(btn)
 end
 
 -- boxed: the Combined Backpack in sections, each with one frame of its own
--- (ShowLabels); its items then keep the game's quality border, no frame or
+-- (ShowSnake); its items then keep the game's quality border, no frame or
 -- tint of ours, only Scrap's veil (user, 2026-12-07).
 local function Decorate(label, group, faint, boxed)
 	local look = group and LOOK[group]
@@ -466,7 +466,7 @@ local function HidePrices()
 			if btn.jdPrice then HideLabel(btn.jdPrice) end
 		end
 	end
-	if totalText then totalText:Hide() end
+	if scrapText then scrapText:Hide() end
 	shownPrices = false
 end
 
@@ -482,18 +482,96 @@ end
 -- The bank view's totals in the same font (BankView).
 ns.bagMoneyFont = function() return MoneyFont(ContainerFrameCombinedBags) end
 
-local function TotalLabel()
+-- The Combined Backpack's money line no bigger than the names on the tabs
+-- (user, 2026-12-25): the game's own gold, silver and copper on the right get
+-- that size, and Scrap takes it from them (MoneyFont). In the tabs' own font
+-- too: the game's narrow outlined digits were not readable that small. A font
+-- of ours on the buttons, so it stays when the game writes a new sum. on
+-- false: the game's.
+-- All of it, the tabs' names too, 30% bigger than the game's small text
+-- (user, 2026-12-25: not readable).
+local TEXT_SCALE = 1.3
+local moneyFont
+-- The row under the money, the currencies kept in sight there: their numbers
+-- the same size. on false: the game's.
+local tokenTexts = {}
+local function TokenText(on, want)
+	if not on then
+		for fs, f in pairs(tokenTexts) do pcall(fs.SetFont, fs, f[1], f[2], f[3]) end
+		wipe(tokenTexts)
+		return
+	end
+	local function Walk(f, depth)
+		if f.GetRegions then
+			for _, fs in ipairs({ f:GetRegions() }) do
+				if fs.GetObjectType and fs:GetObjectType() == "FontString" then
+					local font, size, flags = fs:GetFont()
+					if font and size and not tokenTexts[fs] then tokenTexts[fs] = { font, size, flags } end
+					local own = tokenTexts[fs]
+					if own and want > own[2] and math.abs(size - want) > 0.1 then fs:SetFont(own[1], want, own[3]) end
+				end
+			end
+		end
+		if depth < 3 and f.GetChildren then
+			for _, c in ipairs({ f:GetChildren() }) do Walk(c, depth + 1) end
+		end
+	end
+	if BackpackTokenFrame and want then Walk(BackpackTokenFrame, 0) end
+end
+local function SmallMoney(on)
+	local host = ContainerFrameCombinedBags
+	local money = host and (host.MoneyFrame or (host:GetName() and _G[host:GetName() .. "MoneyFrame"]))
+	if not money then return end
+	local want = host.jdTabs and host.jdTabs.used
+	local face, small
+	if GameFontNormalSmall then face, small = GameFontNormalSmall:GetFont() end
+	want = want or small and math.floor(small * TEXT_SCALE + 0.5)
+	pcall(TokenText, on, want)
+	for _, key in ipairs({ "GoldButton", "SilverButton", "CopperButton" }) do
+		local b = money[key] or (money:GetName() and _G[money:GetName() .. key])
+		local game = b and b.GetNormalFontObject and (b.jdFont or b:GetNormalFontObject())
+		local font, size
+		if game then font, size = game:GetFont() end
+		if font and size and want then
+			-- The button is as wide as its number and its coin: the coin's
+			-- part read while the font is still the game's.
+			if not b.jdFont then b.jdCoin = (b:GetWidth() or 0) - (b:GetTextWidth() or 0) end
+			local coin = b.jdCoin or 0
+			local new
+			if on then
+				moneyFont = moneyFont or CreateFont("BagAssistantMoneyFont")
+				if b.jdFont ~= game or moneyFont.size ~= want then
+					moneyFont:CopyFontObject(game)
+					moneyFont:SetFont(face or font, want, "")
+					moneyFont:SetShadowColor(0, 0, 0, 1)
+					moneyFont:SetShadowOffset(1, -1)
+					new = moneyFont
+				end
+				b.jdFont = game
+			elseif b.jdFont then
+				new, b.jdFont = game, nil
+			end
+			if new then
+				b:SetNormalFontObject(new)
+				if coin > 0 and coin < 40 then b:SetWidth((b:GetTextWidth() or 0) + coin) end
+			end
+		end
+	end
+	if moneyFont then moneyFont.size = want end
+end
+
+local function ScrapLabel()
 	local host = ContainerFrameCombinedBags and ContainerFrameCombinedBags:IsShown() and ContainerFrameCombinedBags
 		or BagFrames()[1]
 	if not host then return end
 	-- On a frame of its own above the bag's money line, which would cover it.
-	if not totalText then
+	if not scrapText then
 		local holder = CreateFrame("Frame", nil, UIParent)
 		holder:SetSize(1, 1)
-		totalText = holder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		totalText.holder = holder
+		scrapText = holder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		scrapText.holder = holder
 	end
-	local holder = totalText.holder
+	local holder = scrapText.holder
 	holder:SetParent(host)
 	holder:SetFrameLevel(host:GetFrameLevel() + 50)
 	holder:ClearAllPoints()
@@ -507,17 +585,40 @@ local function TotalLabel()
 		holder:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 16, 13)
 	end
 	holder:Show()
-	totalText:ClearAllPoints()
-	totalText:SetPoint("LEFT", holder, "LEFT", 0, 0)
+	scrapText:ClearAllPoints()
+	scrapText:SetPoint("LEFT", holder, "LEFT", 0, 0)
 	-- The same font as the game's own money on the right (user, 2026-12-06:
 	-- ours was smaller).
+	SmallMoney(true)
 	local font, size, flags = MoneyFont(host)
 	if font and size then
-		totalText:SetFont(font, size, flags)
+		scrapText:SetFont(font, size, flags)
 	else
-		totalText:SetFontObject("NumberFontNormal")
+		scrapText:SetFontObject("NumberFontNormal")
 	end
-	return totalText
+	return scrapText
+end
+
+-- Scrap's sum written up to the game's own money on the right: with no room
+-- for all of it without the copper, then without the silver. Again when the window gets another width (LayoutCombined).
+function ns.bagFitScrap()
+	local junk, host = scrapText and scrapText.junk, ContainerFrameCombinedBags
+	if not junk then return end
+	local room
+	local money = host and scrapText.holder:GetParent() == host
+		and (host.MoneyFrame or (host:GetName() and _G[host:GetName() .. "MoneyFrame"]))
+	if money and money:IsShown() and money:GetLeft() then
+		for _, key in ipairs({ "GoldButton", "SilverButton", "CopperButton" }) do
+			local b = money[key] or (money:GetName() and _G[money:GetName() .. key])
+			local l = b and b:IsShown() and b:GetLeft()
+			if l then room = math.min(room or l, l) end
+		end
+		room = room and room - money:GetLeft() - 8 - 10
+	end
+	for drop = 0, 2 do
+		scrapText:SetText("|cffffd200Scrap:|r " .. Coins(junk, drop))
+		if not room or (scrapText:GetStringWidth() or 0) <= room then return end
+	end
 end
 
 -- What the Scrap addon will get for the items it marked to sell (user,
@@ -601,7 +702,7 @@ ns.bagAuctionPrice = AuctionPrice
 
 -- What a stack is worth (user, 2026-12-13: "everything by the auction"): the
 -- auction price for one (AuctionPrice), times the stack; the
--- vendor's price when the auction has none. The strip, the Total and the
+-- vendor's price when the auction has none. The strip and the
 -- sort all go by it; Scrap's sum stays the vendor's (JunkValue). Second
 -- value: true when it is the auction's. 0 when nobody buys it, nil while
 -- the vendor price is still loading.
@@ -626,14 +727,13 @@ end
 
 -- For the Bank and Guild bank tabs (BankView.lua).
 ns.bagSellPrice, ns.bagShort, ns.bagCoins, ns.bagStrip = SellPrice, Short, Coins, STRIP
+ns.bagPrices = PRICES
 
 local Plan -- below, with the sorting
 local VisualPlan -- below, before the layout
-local LABEL_H, ShowLabels -- below, with the layout
+local LABEL_H -- below, with the layout
 
 local function ShowPrices()
-	local total, unknown = 0, false
-	local counted = {}
 	local shown = {}
 	local _, blockOf = VisualPlan()
 	for _, btn in ipairs(Buttons()) do
@@ -641,21 +741,15 @@ local function ShowPrices()
 		local t = bag and slot and Item(bag, slot)
 		local label = PriceLabel(btn)
 		local v, fromAH
-		if t then v, fromAH = Value(t) end
-		if t and not v then unknown = true end
+		if t and PRICES then v, fromAH = Value(t) end
 		local cb = ContainerFrameCombinedBags
 		local boxed = (cb and cb.jdBoxed and btn:GetParent() == cb)
 			or (btn.jdInBox and bag == ((Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag) or 5))
 		-- The game's own layout in combat (LayoutCombined): no strips, frames
-		-- or prices of ours on it; the total still counts everything.
+		-- or prices of ours on it.
 		local gameLayout = cb and cb.jdGameLayout and btn:GetParent() == cb
 		if gameLayout then
 			HideLabel(label)
-			if v and v > 0 then
-				local key = bag .. ":" .. slot
-				if not counted[key] then counted[key] = true total = total + v end
-			end
-			if AuctionHouseAssistant_MarketMark then AuctionHouseAssistant_MarketMark(label, nil) end
 		else
 			if t then
 				Decorate(label, Group(t, bag, slot), nil, boxed)
@@ -667,42 +761,33 @@ local function ShowPrices()
 			-- when it sells.
 			-- None under ammo and shards in the Combined Backpack's rows
 			-- (LayoutCombined: their rows have no room for it).
-			if t and not btn.jdHalf and not btn.jdNoStrip then label.bg:Show() else label.bg:Hide() end
-			-- Dimmed by the bag search: no price on it (user, 2026-12-07); the
-			-- total still counts it.
+			if PRICES and t and not btn.jdHalf and not btn.jdNoStrip then label.bg:Show() else label.bg:Hide() end
+			-- Dimmed by the bag search: no price on it (user, 2026-12-07).
 			local ov = btn.searchOverlay
 			local filtered = t and (t.isFiltered or (ov and ov.IsShown and ov:IsShown()))
-			if v and v > 0 then
-				local key = bag .. ":" .. slot
-				if not counted[key] then counted[key] = true total = total + v end
-			end
 			-- The auction's price light blue, the vendor's white (Value).
-			if v and v > 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
+			if PRICES and v and v > 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
 				if fromAH then label.fs:SetTextColor(0.45, 0.8, 1) else label.fs:SetTextColor(1, 1, 1) end
 				FitPrice(btn, label.fs, v)
 				shown[#shown + 1] = label.fs
 				label.fs:Show()
-			elseif v == 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
+			elseif PRICES and v == 0 and not filtered and not btn.jdHalf and not btn.jdNoStrip then
 				label.fs:SetTextColor(1, 1, 1)
 				label.fs:SetText(NO_SALE)
 				label.fs:Show()
 			else
 				label.fs:Hide()
 			end
-			-- Its auction price moved a lot: an arrow in the corner (Auction House
-			-- Assistant's Market.lua, when that addon is on).
-			if AuctionHouseAssistant_MarketMark then
-				AuctionHouseAssistant_MarketMark(label, (t and not filtered and not btn.jdHalf) and t or nil)
-			end
+			-- No arrows of price moves (Auction House Assistant's) on the slots
+			-- (user, 2026-12-25).
 		end
 	end
-	local tl = TotalLabel()
+	local tl = ScrapLabel()
 	if tl then
-		local text = "Total: " .. Coins(total) .. (unknown and " |cff999999+?|r" or "")
 		local junk = JunkValue()
-		if junk and junk > 0 then text = text .. "    |cffffd200Scrap:|r " .. Coins(junk) end
-		tl:SetText(text)
-		tl:Show()
+		tl.junk = junk and junk > 0 and junk or nil
+		ns.bagFitScrap()
+		tl:SetShown(tl.junk ~= nil)
 	end
 	shownPrices = true
 end
@@ -764,16 +849,31 @@ local function Key(t)
 	return t and ((t.hyperlink or tostring(t.itemID)) .. "#" .. (t.stackCount or 1)) or ""
 end
 
+-- top: the item's dearest stack in the section (SortItems).
 local function ItemOrder(a, b)
 	if a.g ~= b.g then return a.g < b.g end
 	local _, pa = Pinned(a.t.hyperlink)
 	local _, pb = Pinned(b.t.hyperlink)
 	pa, pb = pa or 1000, pb or 1000
 	if pa ~= pb then return pa < pb end
-	if a.v ~= b.v then return a.v > b.v end
+	if a.top ~= b.top then return a.top > b.top end
 	if a.t.itemID ~= b.t.itemID then return a.t.itemID < b.t.itemID end
+	if a.v ~= b.v then return a.v > b.v end
 	if (a.t.stackCount or 1) ~= (b.t.stackCount or 1) then return (a.t.stackCount or 1) > (b.t.stackCount or 1) end
 	return a.key < b.key
+end
+
+-- All stacks of one item side by side in its section (user, 2026-12-24: the
+-- small stacks of Runecloth went after dearer items, away from the full
+-- ones): the items by their dearest stack, each item's own stacks after it.
+local function SortItems(items)
+	local top = {}
+	for _, it in ipairs(items) do
+		local k = it.g .. ":" .. it.t.itemID
+		if not top[k] or it.v > top[k] then top[k] = it.v end
+	end
+	for _, it in ipairs(items) do it.top = top[it.g .. ":" .. it.t.itemID] end
+	table.sort(items, ItemOrder)
 end
 
 -- Sections side by side over the given columns, each with as many columns
@@ -915,7 +1015,7 @@ function Plan(stopOnLock)
 			items[#items + 1] = { t = t, v = Value(t) or -1, key = Key(t), g = g }
 		end
 	end
-	table.sort(items, ItemOrder)
+	SortItems(items)
 	local places, blockOf = Places(order, items)
 	return places, items, blockOf
 end
@@ -1045,14 +1145,6 @@ local function AutoSortOff()
 	return type(BagAssistantDB) == "table" and BagAssistantDB.noBagSort and true or false
 end
 
--- Compact ("Comp" under All, BankView; user, 2026-12-08): the sections
--- one right after another with no gaps, as the game packs a bag, each still
--- sorted by price; a border of its colour round each (ShowSnake).
-local function CompactOn()
-	-- On unless unticked (user, 2026-12-08: Comp ticked by default).
-	return not (type(BagAssistantDB) == "table" and BagAssistantDB.bagCompact == false)
-end
-
 -- Items are no longer moved (user, 2026-12-07: moving them only while the
 -- bags were closed left them mixed every time the layout changed): the
 -- Combined Backpack shows every cell where its item belongs (VisualPlan).
@@ -1069,6 +1161,208 @@ local function SoonAutoSort(delay)
 		local ok, err = pcall(AutoSort)
 		if not ok and BagAssistant_ReportError then BagAssistant_ReportError("BagValue auto", err) end
 	end)
+end
+
+-- ------------------------------------------------------------ a split stack
+-- Part of a stack split off and held on the cursor (user, 2026-12-24: with
+-- the sections there was nowhere near to put it): an empty slot is shown
+-- right after that stack for as long as it is held (VisualPlan). split: the
+-- stack's slot and item; nil when nothing split is held.
+local split
+local function SplitHeld()
+	if not split then return false end
+	local kind, id = GetCursorInfo()
+	return kind == "item" and (id == split.id or not split.id)
+end
+
+-- The empty slot to show there, taken out of its list: from the stack's own
+-- bag when that is a reagent bag, quiver or soul bag with room, else the
+-- last empty slot of the normal bags (loot fills the first ones).
+local function TakeGap(empties, ...)
+	for _, list in ipairs({ ... }) do
+		for i = #list, 1, -1 do
+			if list[i].bag == split.bag then return table.remove(list, i) end
+		end
+	end
+	return table.remove(empties)
+end
+
+-- ------------------------------------------------------------ the bag's tabs
+-- A row of tabs under the search (user, 2026-12-24), one for each kind of
+-- item: its own items, with no header strips or borders, then the empty slot.
+-- No tab for the whole bag (user, 2026-12-25); the whole bag, in its sections,
+-- only while something is typed in the search, or it would miss the other tabs.
+local TAB_H = 42
+-- Under them a thin line in the middle of this room, then the items (user,
+-- 2026-12-25: the tabs and the items ran together).
+local TAB_GAP = 14
+local BAG_TABS = {
+	{ key = "gear", label = "Gear", icon = "INV_Chest_Chain" },
+	{ key = "use", label = "Use", icon = "INV_Potion_54" },
+	{ key = "shards", label = "Shards", icon = "INV_Misc_Gem_Amethyst_02" },
+	{ key = "mats", label = "Materials", icon = "INV_Fabric_Linen_01" },
+	{ key = "recipes", label = "Recipes", icon = "INV_Scroll_03" },
+	{ key = "reagents", label = "Reagents", icon = "INV_Misc_Bag_10_Green" },
+	{ key = "quest", label = "Quest", icon = "INV_Misc_Note_01" },
+	{ key = "scrap", label = "Scrap", icon = "INV_Misc_Bone_HumanSkull_01" },
+	{ key = "other", label = "Other", icon = "INV_Misc_Gear_01" },
+}
+local TAB_OF = {
+	[GROUP_GEAR] = "gear", [GROUP_QUEST] = "quest", [GROUP_JUNK] = "scrap",
+	[GROUP_USE] = "use", [GROUP_POTION] = "use", [GROUP_SCROLL] = "use", [GROUP_FOOD] = "use",
+	[GROUP_HERB] = "mats", [GROUP_CLOTH] = "mats", [GROUP_LEATHER] = "mats", [GROUP_METAL] = "mats",
+	[GROUP_COOK] = "mats", [GROUP_ELEMENT] = "mats", [GROUP_ENCHANT] = "mats", [GROUP_PARTS] = "mats",
+	[GROUP_CRAFT] = "mats", [GROUP_SOUL] = "shards", [GROUP_RECIPE] = "recipes",
+}
+-- The open one; the last one again when the bag opens. counts: the items in
+-- each, by the last plan (an empty one is greyed). whole: the whole bag was
+-- laid out last (Searching). back: the tab to go back to when the bag shuts,
+-- after the reagent bag's slot opened it on Reagents (WatchBagFrames).
+local bagTab = { open = "gear", counts = {} }
+local function Searching()
+	local text = BagItemSearchBox and BagItemSearchBox:GetText()
+	return text ~= nil and text ~= "" and text ~= SEARCH
+end
+-- All in the reagent bag on a tab of its own, whatever it is (user, 2026-12-25).
+local function TabOf(g, bag) return bag == REAGENT_BAG and "reagents" or TAB_OF[g] or "other" end
+-- Shards: on a warlock only (or with something in it), no use to others.
+-- Reagents: with a reagent bag on.
+local function TabShown(key)
+	if key == "reagents" then return NumSlots(REAGENT_BAG) > 0 end
+	if key ~= "shards" or bagTab.open == key or (bagTab.counts[key] or 0) > 0 then return true end
+	return UnitClass ~= nil and select(2, UnitClass("player")) == "WARLOCK"
+end
+
+-- A button out of sight, or back: seen by nobody, taking no click. All back
+-- when the bag shuts, so none stays unseen in another window.
+local goneBtns = {}
+local function SetGone(b, gone)
+	gone = gone or nil
+	if gone == b.jdGone then return end
+	b:SetAlpha(gone and 0 or 1)
+	b:EnableMouse(not gone)
+	b.jdGone, goneBtns[b] = gone, gone
+end
+
+-- An empty slot after the items: fainter, no number on it (user, 2026-12-25).
+local freeBtns = {}
+local function SetFree(b, free)
+	free = free or nil
+	if free == b.jdFree then return end
+	if not b.jdGone then b:SetAlpha(free and 0.7 or 1) end
+	b.jdFree, freeBtns[b] = free, free
+end
+local function AllBack()
+	for b in pairs(goneBtns) do SetGone(b, nil) end
+	for b in pairs(freeBtns) do SetFree(b, nil) end
+end
+
+-- The row itself: top left corner at x, y of the bag, as wide as the grid.
+-- Always one row, every name in it, all the tabs equally wide (user,
+-- 2026-12-25).
+local function ShowTabs(frame, x, y, width)
+	local row = frame.jdTabs
+	if not row then
+		row = CreateFrame("Frame", nil, frame)
+		row.line = row:CreateTexture(nil, "ARTWORK")
+		row.line:SetColorTexture(0.5, 0.42, 0.25, 0.8)
+		row.line:SetHeight(1)
+		row.line:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 0, -TAB_GAP / 2)
+		row.line:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, -TAB_GAP / 2)
+		row.tabs = {}
+		for i, def in ipairs(BAG_TABS) do
+			local b = CreateFrame("Button", nil, row)
+			b.bg = b:CreateTexture(nil, "BACKGROUND")
+			b.bg:SetAllPoints()
+			b.edges = {}
+			for k, pts in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
+				{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
+				local e = b:CreateTexture(nil, "BORDER")
+				e:SetPoint(pts[1])
+				e:SetPoint(pts[2])
+				if pts[3] then e:SetHeight(1) else e:SetWidth(1) end
+				b.edges[k] = e
+			end
+			b.icon = b:CreateTexture(nil, "ARTWORK")
+			b.icon:SetSize(22, 22)
+			b.icon:SetPoint("TOP", 0, -4)
+			b.icon:SetTexture("Interface\\Icons\\" .. def.icon)
+			b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+			b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+			b.fs:SetPoint("BOTTOM", 0, 2)
+			b.fs:SetText(def.label)
+			b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+			b:SetScript("OnClick", function()
+				local searching = Searching()
+				if bagTab.open == def.key and not searching then return end
+				bagTab.open, bagTab.back = def.key, nil
+				-- The tab, not the whole bag any more.
+				if searching then BagItemSearchBox:SetText("") end
+				-- The window's top stays where it is as its height changes:
+				-- the tabs do not move from under the mouse.
+				local l, t = frame:GetLeft(), frame:GetTop()
+				frame.jdKeepTop = l and t and { l, t } or nil
+				ns.bagRelayout()
+			end)
+			row.tabs[i] = b
+		end
+		frame.jdTabs = row
+	end
+	row:SetFrameLevel(frame:GetFrameLevel() + 5)
+	row:ClearAllPoints()
+	row:SetPoint("TOPLEFT", frame, "TOPLEFT", x, y)
+	local shown = 0
+	for i, def in ipairs(BAG_TABS) do
+		local is = TabShown(def.key)
+		row.tabs[i]:SetShown(is)
+		if is then shown = shown + 1 end
+	end
+	local w = width / shown
+	-- One font for all the names, the longest within its tab: the game's, a
+	-- point smaller at most (smaller ones were not readable), else the game's
+	-- narrow one, as tall; the game's smaller still only with no narrow one.
+	if not row.face then
+		local face, size, flags = row.tabs[1].fs:GetFont()
+		if face and size then row.face, row.size, row.flags = face, math.floor(size * TEXT_SCALE + 0.5), flags end
+	end
+	local function Fits(face, size)
+		local long = 0
+		for _, b in ipairs(row.tabs) do
+			local ok, set = pcall(b.fs.SetFont, b.fs, face, size, row.flags)
+			if not ok or set == false then return false end
+			if b:IsShown() then long = math.max(long, b.fs:GetStringWidth() or 0) end
+		end
+		row.used = size
+		return long <= w - 4
+	end
+	if row.face and not (Fits(row.face, row.size) or Fits(row.face, row.size - 1)) then
+		local fits
+		for _, face in ipairs({ "Fonts\\ARIALN.TTF", row.face }) do
+			for size = row.size, 7, -1 do
+				fits = Fits(face, size)
+				if fits then break end
+			end
+			if fits then break end
+		end
+	end
+	row:SetSize(width, TAB_H)
+	local at = 0
+	for i, def in ipairs(BAG_TABS) do
+		local b, on, n = row.tabs[i], bagTab.open == def.key and not bagTab.whole, bagTab.counts[def.key] or 0
+		b:ClearAllPoints()
+		b:SetPoint("TOPLEFT", row, "TOPLEFT", at * w, 0)
+		if b:IsShown() then at = at + 1 end
+		b:SetSize(w - 2, TAB_H)
+		if on then b.bg:SetColorTexture(0.25, 0.19, 0.08, 0.95) else b.bg:SetColorTexture(0.08, 0.08, 0.08, 0.9) end
+		for _, e in ipairs(b.edges) do
+			if on then e:SetColorTexture(1, 0.82, 0, 1) else e:SetColorTexture(0.4, 0.37, 0.33, 0.9) end
+		end
+		-- Nothing in it: greyed, still there, so the others keep their places.
+		b.icon:SetDesaturated(n == 0)
+		local c = on and { 1, 0.82, 0 } or n == 0 and { 0.45, 0.45, 0.45 } or { 0.85, 0.83, 0.78 }
+		b.fs:SetTextColor(c[1], c[2], c[3])
+	end
+	row:Show()
 end
 
 -- ------------------------------------------------------------ the bag's plan
@@ -1158,7 +1452,8 @@ VisualPlan = function()
 		end
 		return pos, blockOf, math.ceil(k / C)
 	end
-	table.sort(items, ItemOrder)
+	SortItems(items)
+	local gap = split and TakeGap(empties, reagentEmpty, ammoEmpty, soulEmpty)
 	local groups = {}
 	for _, it in ipairs(items) do
 		local last = groups[#groups]
@@ -1209,136 +1504,87 @@ VisualPlan = function()
 			gr.list = list
 		end
 	end
-	-- Compact: the sections one after another, row after row, then the
-	-- empty slots: the bag's own, then
-	-- the reagent bag's and the soul bag's (user, 2026-12-08: no holes in the
-	-- snake). Each cell knows its section (g) for the borders, and whether a
-	-- header strip is above it (strip). band: the header strips above it: a
-	-- strip above every row a section starts in (the first row's in the room
-	-- above the grid), over every run of a section in it.
-	if CompactOn() then
-		local seq, tail = {}, {}
+	-- A split stack held: the empty slot right after the stack it is from.
+	if gap then
+		local put
 		for _, gr in ipairs(groups) do
-			for _, it in ipairs(gr.list) do
-				if it.blank then
-					tail[#tail + 1] = it.cell
-				else
-					seq[#seq + 1] = { cell = it.cell, g = gr.g }
+			for i, it in ipairs(gr.list) do
+				if it.cell.key == split.key then
+					table.insert(gr.list, i + 1, { cell = gap, blank = true, gap = true })
+					put = true
+					break
 				end
 			end
+			if put then break end
 		end
-		for _, cell in ipairs(empties) do seq[#seq + 1] = { cell = cell } end
-		for _, cell in ipairs(tail) do seq[#seq + 1] = { cell = cell } end
-		local function Starts(i)
-			local it = seq[i]
-			return it.g ~= nil and (i == 1 or seq[i - 1].g ~= it.g)
-		end
-		local rowsN = math.ceil(#seq / C)
-		local strip = { [0] = true }
-		for i = 1, #seq do
-			if Starts(i) then strip[math.floor((i - 1) / C)] = true end
-		end
-		local cum, bands = {}, 0
-		for r = 0, rowsN do
-			if r > 0 and strip[r] then bands = bands + 1 end
-			cum[r] = bands
-		end
-		for i, it in ipairs(seq) do
-			local k = i - 1
-			local r = math.floor(k / C)
-			pos[it.cell.key] = { row = r, col = k % C, g = it.g, band = cum[r], strip = strip[r] or nil }
-		end
-		return pos, blockOf, rowsN, nil, true
+		-- The stack is gone from there: an empty slot like the others.
+		if not put then empties[#empties + 1] = gap end
 	end
-	-- Rows (user, 2026-12-07: "test horizontal rows"; the only layout since
-	-- 2026-12-08, columns dropped): each section a band
-	-- across the whole width, its label above it, items row after row; the
-	-- empty slots first fill each section's last row, the rest in rows of
-	-- their own at the bottom. band: how many labels are above the cell.
-	-- The empty slots shared by section size (user, 2026-12-07: not in
-	-- order, Use got them all), each no more than it takes to fill its
-	-- last row; Ammo and Shards none. What is left: rows at the bottom.
-	local open, left = {}, #empties
+	-- The sections packed (the only layout since 2026-12-24, no tick for it):
+	-- one after another, row after row, then one empty slot for all (user,
+	-- 2026-12-08: no holes in the snake). Each cell knows its section (g) for the
+	-- borders, and whether a header strip is above it (strip). band: the header strips above it: a
+	-- strip above every row a section starts in (the first row's in the room
+	-- above the grid), over every run of a section in it.
+	local seq, tail = {}, {}
+	local counts, whole = {}, Searching()
+	-- The reagent bag taken off with its tab open.
+	if bagTab.open == "reagents" and NumSlots(REAGENT_BAG) == 0 then bagTab.open, bagTab.back = "gear", nil end
 	for _, gr in ipairs(groups) do
-		gr.empty = 0
-		gr.free = (C - #gr.list % C) % C
-		if gr.free > 0 and not OwnSlots(gr.g) then open[#open + 1] = gr end
-	end
-	while left > 0 and #open > 0 do
-		local size = 0
-		for _, gr in ipairs(open) do size = size + #gr.list end
-		local rest, filled = {}, 0
-		for _, gr in ipairs(open) do
-			if left * #gr.list / size >= gr.free then
-				gr.empty = gr.free
-				filled = filled + gr.free
-			else
-				rest[#rest + 1] = gr
-			end
-		end
-		if filled == 0 then
-			local given = 0
-			for _, gr in ipairs(open) do
-				local share = left * #gr.list / size
-				gr.empty = math.floor(share)
-				gr.rest = share - gr.empty
-				given = given + gr.empty
-			end
-			table.sort(rest, function(x, y)
-				if x.rest ~= y.rest then return x.rest > y.rest end
-				return #x.list > #y.list
-			end)
-			for k = 1, left - given do rest[k].empty = rest[k].empty + 1 end
-			left = 0
-		else
-			left = left - filled
-		end
-		open = rest
-	end
-	local row, regions, e = 0, {}, 1
-	for band, gr in ipairs(groups) do
-		-- Shards, arrows, bullets with nothing in them (user, 2026-12-08):
-		-- the header and its border only; the empty slots kept out of sight.
-		local gone = OwnSlots(gr.g)
-		if gone then
-			for _, it in ipairs(gr.list) do
-				if not it.blank then gone = false break end
-			end
-		end
-		local k = 0
-		local function At(cell)
-			if gone then
-				pos[cell.key] = { row = row, col = 0, band = band - 1, gone = true }
-			else
-				pos[cell.key] = { row = row + math.floor(k / C), col = k % C, band = band - 1 }
-			end
-			k = k + 1
-		end
 		for _, it in ipairs(gr.list) do
-			At(it.cell)
-			if it.blank then blockOf[it.cell.key] = gr.g end
+			local tab = TabOf(gr.g, it.gap and split.bag or it.cell.bag)
+			local shown = whole or bagTab.open == tab
+			if not it.blank then
+				counts[tab] = (counts[tab] or 0) + 1
+			end
+			if it.blank and not (it.gap and shown) then
+				tail[#tail + 1] = it.cell
+			elseif not shown then
+				-- On another tab: out of sight.
+				pos[it.cell.key] = { row = 0, col = 0, gone = true }
+			else
+				seq[#seq + 1] = { cell = it.cell, g = gr.g }
+			end
 		end
-		for _ = 1, gr.empty do
-			if not empties[e] then break end
-			blockOf[empties[e].key] = gr.g
-			At(empties[e])
-			e = e + 1
-		end
-		local rows = gone and 0 or math.max(1, math.ceil(k / C))
-		regions[#regions + 1] = { g = gr.g, col0 = 0, cols = C, row0 = row, rows = rows, band = band - 1 }
-		row = row + rows
 	end
-	local k = 0
-	while empties[e] do
-		pos[empties[e].key] = { row = row + math.floor(k / C), col = k % C, band = #groups }
-		k, e = k + 1, e + 1
+	bagTab.counts = counts
+	-- The empty slots: to the end of the items' last row, a row of them when
+	-- it is full (user, 2026-12-25).
+	-- The normal bags' only: the reagent bag's, quiver's and soul
+	-- bag's (tail) take just their own things, so not counted, and not shown.
+	-- On Reagents the reagent bag's instead, the same way.
+	if bagTab.open == "reagents" and not whole then
+		for _, cell in ipairs(empties) do tail[#tail + 1] = cell end
+		empties = reagentEmpty
 	end
-	if k > 0 then
-		local rows = math.ceil(k / C)
-		regions[#regions + 1] = { g = GROUP_FREE, col0 = 0, cols = C, row0 = row, rows = rows, band = #groups }
-		row = row + rows
+	-- All out of sight first, then the ones shown get their places below.
+	for _, list in ipairs({ tail, empties }) do
+		for _, cell in ipairs(list) do pos[cell.key] = { row = 0, col = 0, gone = true } end
 	end
-	return pos, blockOf, row, regions
+	local room = math.min(#empties, C - #seq % C)
+	for i = 1, room do seq[#seq + 1] = { cell = empties[i], free = true } end
+	local function Starts(i)
+		local it = seq[i]
+		return it.g ~= nil and (i == 1 or seq[i - 1].g ~= it.g)
+	end
+	local rowsN = math.ceil(#seq / C)
+	-- On a tab no strips: its name says what is there (user, 2026-12-25).
+	local strip = { [0] = whole or nil }
+	for i = 1, #seq do
+		if whole and Starts(i) then strip[math.floor((i - 1) / C)] = true end
+	end
+	local cum, bands = {}, 0
+	for r = 0, rowsN do
+		if r > 0 and strip[r] then bands = bands + 1 end
+		cum[r] = bands
+	end
+	for i, it in ipairs(seq) do
+		local k = i - 1
+		local r = math.floor(k / C)
+		pos[it.cell.key] = { row = r, col = k % C, g = it.g, band = cum[r], strip = strip[r] or nil,
+			free = it.free }
+	end
+	return pos, blockOf, rowsN, true
 end
 
 -- ------------------------------------------------------------ rows apart
@@ -1395,6 +1641,7 @@ local function SpreadFrame(frame)
 	if not allOurs then
 		-- Put ours back where the game had them, then read every button's place.
 		for _, b in ipairs(btns) do
+			if b.jdBig then b:SetScale(1) b.jdBig = nil end
 			if Ours(b, frame) then
 				b:ClearAllPoints()
 				b:SetPoint("TOPLEFT", frame, "TOPLEFT", b.jdBase.x, b.jdBase.y)
@@ -1425,14 +1672,14 @@ local function SpreadFrame(frame)
 		return 0
 	end
 	for _, b in ipairs(btns) do
-		local x, y = b.jdBase.x, b.jdBase.y - Row(b.jdBase.y) * STRIP
+		local x, y = b.jdBase.x, b.jdBase.y - Row(b.jdBase.y) * (PRICES and STRIP or 0)
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", frame, "TOPLEFT", x, y)
 		b.jdMine = { x = x, y = y }
 	end
 	local base = heightOurs and frame.jdBaseH or h
 	frame.jdBaseH = base
-	frame.jdH = base + #tops * STRIP
+	frame.jdH = base + #tops * (PRICES and STRIP or 0)
 	frame:SetHeight(frame.jdH)
 	if ns.bagLift then ns.bagLift(frame) end
 end
@@ -1450,104 +1697,10 @@ local LABEL_TEXT = {
 	[GROUP_ENCHANT] = "Enchanting", [GROUP_PARTS] = "Parts", [GROUP_CRAFT] = "Crafting", [GROUP_RECIPE] = "Recipes",
 	[GROUP_AMMO] = "Ammo", [GROUP_SOUL] = "Shards",
 	[GROUP_ITEM] = "Other", [GROUP_QUEST] = "Quest", [GROUP_JUNK] = "Scrap",
-	[GROUP_FREE] = "Empty",
 }
 ns.bagLabels = LABEL_TEXT
 
--- With them, one frame round each section's columns, instead of a frame per
--- item (user, 2026-12-07); no fill behind them (user, 2026-12-08).
-function ShowLabels(frame, regions, x0, gy, dx, gap, step, cellH, btnLevel)
-	frame.jdLabels = frame.jdLabels or {}
-	local pool = frame.jdLabels
-	local n = 0
-	for _, r in ipairs(regions or {}) do
-		local look, text = LOOK[r.g], LABEL_TEXT[r.g]
-		if look and text then
-			n = n + 1
-			local l = pool[n]
-			if not l then
-				l = CreateFrame("Frame", nil, frame)
-				l.bg = l:CreateTexture(nil, "BACKGROUND")
-				l.bg:SetAllPoints()
-				l.line = l:CreateTexture(nil, "BORDER")
-				l.line:SetPoint("BOTTOMLEFT")
-				l.line:SetPoint("BOTTOMRIGHT")
-				l.line:SetHeight(1)
-				l.fs = l:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-				l.fs:SetPoint("CENTER", 0, 0)
-				pool[n] = l
-			end
-			local c = look.color
-			-- Rows: the name at the left, as in All (user, 2026-12-08); columns:
-			-- in the middle.
-			l.fs:ClearAllPoints()
-			if r.row0 then l.fs:SetPoint("LEFT", 4, 0) else l.fs:SetPoint("CENTER", 0, 0) end
-			l:SetFrameLevel(frame:GetFrameLevel() + 5)
-			l:ClearAllPoints()
-			l:SetPoint("TOPLEFT", frame, "TOPLEFT", x0 + r.col0 * dx, gy - (r.y or 0) + LABEL_H + 3)
-			l:SetSize(r.cols * dx - gap, LABEL_H)
-			l.bg:SetColorTexture(c[1] * 0.45, c[2] * 0.45, c[3] * 0.45, 0.9)
-			l.line:SetColorTexture(c[1], c[2], c[3], 1)
-			l.fs:SetTextColor(math.min(1, c[1] * 0.5 + 0.6), math.min(1, c[2] * 0.5 + 0.6), math.min(1, c[3] * 0.5 + 0.6))
-			-- The biggest size at which this word fits; all labels then take
-			-- the smallest of those, one size for all (user, 2026-12-07).
-			local font, size = l.fs:GetFont()
-			l.baseSize = l.baseSize or size or 10
-			l.fit = 7
-			for sz = math.floor(l.baseSize + 0.5), 7, -1 do
-				if font then l.fs:SetFont(font, sz, "") end
-				l.fs:SetText(text)
-				if (l.fs:GetStringWidth() or 0) <= r.cols * dx - gap - 2 then l.fit = sz break end
-			end
-			l:Show()
-			if not l.box then
-				local b = CreateFrame("Frame", nil, frame)
-				b.bg = b:CreateTexture(nil, "BACKGROUND")
-				b.bg:SetAllPoints()
-				b.edges = {}
-				for i, pts in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
-					{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
-					local e = b:CreateTexture(nil, "BORDER")
-					e:SetPoint(pts[1])
-					e:SetPoint(pts[2])
-					if pts[3] then e:SetHeight(1) else e:SetWidth(1) end
-					b.edges[i] = e
-				end
-				l.box = b
-			end
-			-- Round the label and every row the section uses, price strips
-			-- included; a little out into the gap between columns.
-			local b, pad = l.box, math.max(0, math.min(2, math.floor((gap - 1) / 2)))
-			local top = gy - (r.y or 0) + LABEL_H + 3 + 1
-			-- Rows with no price strip (ammo, shards): only the items.
-			local rowStep, strip = step, STRIP - 1
-			if r.short then rowStep, strip = cellH, 0 end
-			local bottom = gy - (r.y or 0) - math.max(0, (r.rows or 1) - 1) * rowStep - cellH - strip - pad
-			-- Nothing in it (empty shards, ammo): round the header only.
-			if r.rows == 0 then bottom = gy - (r.y or 0) + 1 end
-			b:SetFrameLevel(math.max(frame:GetFrameLevel() + 1, btnLevel or 0))
-			b:ClearAllPoints()
-			b:SetPoint("TOPLEFT", frame, "TOPLEFT", x0 + r.col0 * dx - pad, top)
-			b:SetSize(r.cols * dx - gap + 2 * pad, top - bottom)
-			b.bg:Hide() -- frame only, no fill: it was too loud (user, 2026-12-08)
-			for _, e in ipairs(b.edges) do e:SetColorTexture(c[1], c[2], c[3], 0.9) end
-			b:Show()
-		end
-	end
-	frame.jdBoxed = n > 0
-	local size = math.huge
-	for i = 1, n do size = math.min(size, pool[i].fit) end
-	for i = 1, n do
-		local font = pool[i].fs:GetFont()
-		if font then pool[i].fs:SetFont(font, size, "") end
-	end
-	for i = n + 1, #pool do
-		pool[i]:Hide()
-		if pool[i].box then pool[i].box:Hide() end
-	end
-end
-
--- Compact: a border of its section's colour round each run of cells of one
+-- A border of its section's colour round each run of cells of one
 -- section (user, 2026-12-08: to tell the snake's parts apart), and a header
 -- strip with the section's name where VisualPlan left room (strip), as the
 -- sections' labels look. Edges on the sides where the next cell is another
@@ -1691,6 +1844,10 @@ end
 -- spacing, rows apart by STRIP for the prices, every row full from the top;
 -- the hearthstone one cell left of the grid, outside it; quiver and ammo
 -- pouch slots in rows of their own under the grid.
+-- The slots as big on screen as the game's own (user, 2026-12-25; 30% bigger
+-- before), so the window's own scale (ScaleBags) taken off them; 10 in a
+-- row, the window as wide as they are (user, 2026-12-25).
+local SLOT_SCALE = 1 / (BAG_SCALE * BAG_SIZE)
 local function LayoutCombined(frame)
 	if ns.Off() then return end -- turned off (Options)
 	if not (frame and frame:IsShown()) then return end
@@ -1699,14 +1856,19 @@ local function LayoutCombined(frame)
 	frame.jdGameLayout = nil
 	local btns = FrameButtons(frame)
 	if #btns == 0 then return end
+	-- The game's own width while its places are read; ours again below.
+	if frame.jdW and frame.jdBaseW and math.abs((frame:GetWidth() or 0) - frame.jdW) < 0.01 then
+		frame:SetWidth(frame.jdBaseW)
+	end
+	frame.jdW, frame.jdBaseW = nil, nil
 	local reset = false
 	for _, b in ipairs(btns) do
 		if not Ours(b, frame) then reset = true break end
 	end
 	if reset then
-		-- The hearthstone's half size off first: places are read at full size.
+		-- Our sizes off first: places are read at the game's size.
 		for _, b in ipairs(btns) do
-			if b.jdHalf then b:SetScale(1) b.jdHalf = nil end
+			if b.jdHalf or b.jdBig then b:SetScale(1) b.jdHalf, b.jdBig = nil, nil end
 		end
 		for _, b in ipairs(btns) do
 			if Ours(b, frame) then
@@ -1740,23 +1902,33 @@ local function LayoutCombined(frame)
 	local dx = C > 1 and (xs[2] - xs[1]) or ((btns[1]:GetWidth() or 37) + 5)
 	local pitch = #ys > 1 and (ys[1] - ys[2]) or ((btns[1]:GetHeight() or 37) + 5)
 	local x0, y0 = xs[1], ys[1]
+	-- Ours: cellW: a slot's width; gridW: the row's; wider: by how much the
+	-- window grows (less than 0: shrinks); C, dx: ours from here on.
+	local gameC, gameW = C, btns[1]:GetWidth() or 37
+	local cellW = gameW * SLOT_SCALE
+	local gameGrid = (C - 1) * dx + gameW
+	C, dx = 10, dx * SLOT_SCALE
+	local gridW = (C - 1) * dx + cellW
+	local wider = gridW - gameGrid
 	-- The bank view's cells the same size (BankView).
-	ns.bagCell = { w = btns[1]:GetWidth() or 37, dx = dx, pitch = pitch }
-	-- Our columns follow the game's count (kept, for sorting while closed).
+	ns.bagCell = { w = cellW, dx = dx, pitch = pitch, scale = SLOT_SCALE, cols = C }
+	-- Kept, for sorting while closed.
 	if C >= 4 and C ~= Columns() then
 		if type(BagAssistantDB) == "table" then BagAssistantDB.bagCols = C end
 		if type(BagAssistantGlobal) == "table" then BagAssistantGlobal.bagCols = C end
 	end
-	local pos, _, _, regions, compact = VisualPlan()
-	-- The window back to the game's width (columns once cut it narrower).
-	if frame.jdW and frame.jdBaseW and math.abs((frame:GetWidth() or 0) - frame.jdW) < 0.01 then
-		frame:SetWidth(frame.jdBaseW)
-	end
-	frame.jdW, frame.jdBaseW = nil, nil
-	local labelRoom = ((regions and #regions > 0) or compact) and (LABEL_H + 3) or 0
+	-- packed: in sections; nil in the game's order (sorting off).
+	local pos, _, _, packed = VisualPlan()
+	local sections = packed and Searching()
+	bagTab.whole = sections or false
+	local labelRoom = sections and (LABEL_H + 3) or 0
 	local rows, extra = 0, {}
-	local function Put(b, x, y)
-		if b.jdHalf then b:SetScale(1) b.jdHalf = nil end
+	-- x, y: the place in the window's units; a scaled button counts in its own.
+	local function Put(b, x, y, scale)
+		scale = scale or SLOT_SCALE
+		b.jdHalf, b.jdBig = nil, true
+		b:SetScale(scale)
+		x, y = x / scale, y / scale
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", frame, "TOPLEFT", x, y)
 		b.jdMine = { x = x, y = y }
@@ -1764,7 +1936,8 @@ local function LayoutCombined(frame)
 	-- The search row (user, 2026-12-07): the search box half as tall again,
 	-- the hearthstone as tall as it and level with it, left of it; above and
 	-- below the row a margin of half its height, the grid right under that.
-	local cellH = btns[1]:GetHeight() or 37
+	local gameH = btns[1]:GetHeight() or 37
+	local cellH = gameH * SLOT_SCALE
 	local sb = BagItemSearchBox
 	local fl, ft = frame:GetLeft(), frame:GetTop()
 	local rowTop, rowH, homeL, homeR
@@ -1817,7 +1990,7 @@ local function LayoutCombined(frame)
 		local takeW = (rb and ab.jdGap) and (rb:GetWidth() + ab.jdGap) or 0
 		sb:ClearAllPoints()
 		sb:SetPoint("TOPLEFT", frame, "TOPLEFT", x, y)
-		sb:SetWidth((g.r - g.l - takeW) / k)
+		sb:SetWidth((g.r - g.l - takeW + wider) / k)
 		sb:SetHeight(sb.jdOrigH * 1.5)
 		sb.jdMine = { x = x, y = y }
 		for _, key in ipairs({ "Left", "Middle", "Right" }) do
@@ -1846,34 +2019,36 @@ local function LayoutCombined(frame)
 	else
 		gy = y0 - labelRoom
 	end
+	-- The tabs between the search and the grid.
+	if packed then
+		ShowTabs(frame, x0, gy + labelRoom, gridW)
+		gy = gy - TAB_H - TAB_GAP
+	elseif frame.jdTabs then
+		frame.jdTabs:Hide()
+	end
 	local shift = y0 - gy
 	-- Rows: each label below the first takes a band of height of its own.
 	-- Rows with no margin (user, 2026-12-08): a price strip right under
 	-- its item and the next row's items right under the strip.
-	local STEP = cellH + STRIP - 1
+	-- No prices: the rows as far apart as the columns.
+	local STEP = cellH + (PRICES and ROOM * SLOT_SCALE or dx - cellW)
 	-- No margin between sections either: the band just so tall that the
 	-- next section's frame starts right under this one's (its bottom is pad
-	-- under the last price strip, ShowLabels).
+	-- under the last price strip).
 	local BAND = labelRoom + 4
 	if labelRoom > 0 then
-		local gapX = dx - (btns[1]:GetWidth() or 37)
+		local gapX = dx - cellW
 		local pad = math.max(0, math.min(2, math.floor((gapX - 1) / 2)))
 		BAND = labelRoom + 1 + pad
 	end
 	-- Ammo, soul shards and quest items show no price (user, 2026-12-08):
 	-- their rows without room for a price strip, the next row right under
 	-- the items.
-	local function NoPrice(g) return OwnSlots(g) or g == GROUP_QUEST or g == GROUP_FREE end
+	local function NoPrice(g) return OwnSlots(g) or g == GROUP_QUEST end
 	local short = {}
-	for _, r in ipairs(regions or {}) do
-		if r.row0 and NoPrice(r.g) then
-			r.short = true
-			for k = r.row0, r.row0 + (r.rows or 1) - 1 do short[k] = true end
-		end
-	end
-	-- Compact: a row is short when what is in it shows no price: quest
+	-- A row is short when what is in it shows no price: quest
 	-- items (and shards, ammo) with nothing priced beside them.
-	if compact then
+	if packed and PRICES then
 		local priced, quiet = {}, {}
 		for _, v in pairs(pos) do
 			if v.row and v.g then
@@ -1894,38 +2069,24 @@ local function LayoutCombined(frame)
 	for _, v in pairs(pos) do
 		if v.band then bands = math.max(bands, v.band) end
 	end
-	-- How deep each section goes: its deepest cell.
-	for _, r in ipairs(regions or {}) do
-		if r.row0 then
-			r.y = Off(r.row0) + r.band * BAND
-		else
-			r.rows = 0
-			for _, v in pairs(pos) do
-				if v.col and v.col >= r.col0 and v.col < r.col0 + r.cols then r.rows = math.max(r.rows, v.row + 1) end
-			end
-		end
-	end
-	ShowLabels(frame, regions, x0, gy, dx, dx - (btns[1]:GetWidth() or 37), STEP, cellH,
-		btns[1]:GetFrameLevel())
-	if compact then
-		ShowSnake(frame, pos, x0, Y, dx, btns[1]:GetWidth() or 37, STEP, BAND, btns[1]:GetFrameLevel(), short, cellH)
-		-- Borders round the sections: no frame per item (Decorate).
-		frame.jdBoxed = true
+	if sections then
+		ShowSnake(frame, pos, x0, Y, dx, cellW, STEP, BAND, btns[1]:GetFrameLevel(), short, cellH)
 	elseif frame.jdSnakeF then
 		frame.jdSnakeF:Hide()
 	end
+	-- Borders round the sections: no frame per item (Decorate).
+	frame.jdBoxed = packed or false
 	for _, b in ipairs(btns) do
 		local s = pos[(BagOf(b) or -1) .. ":" .. b:GetID()]
 		b.jdNoStrip = s and s.row and short[s.row] or nil
 		if s and s.home then
 			-- As tall as the search box, level with it, no price, in the
 			-- middle between the grid's left and the box (user, 2026-12-07).
-			local w, h = b:GetWidth() or cellH, b:GetHeight() or cellH
+			local w, h = b:GetWidth() or gameH, b:GetHeight() or gameH
 			if rowTop then
 				local sc = rowH / h
 				local cx, cy = (homeL + homeR) / 2, rowTop - rowH / 2
-				Put(b, (cx - w * sc / 2) / sc, (cy + h * sc / 2) / sc)
-				b:SetScale(sc)
+				Put(b, cx - w * sc / 2, cy + h * sc / 2, sc)
 				b.jdHalf = true
 			else
 				Put(b, x0 - dx - 4, y0)
@@ -1939,12 +2100,8 @@ local function LayoutCombined(frame)
 		else
 			extra[#extra + 1] = b
 		end
-		local gone = s and s.gone or nil
-		if gone ~= b.jdGone then
-			b:SetAlpha(gone and 0 or 1)
-			b:EnableMouse(not gone)
-			b.jdGone = gone
-		end
+		SetGone(b, s and s.gone)
+		SetFree(b, s and s.free)
 	end
 	-- The reagent bag's buttons, their window kept out of sight (SpreadRows).
 	local rf = Absorbed() and ReagentFrame()
@@ -1963,7 +2120,13 @@ local function LayoutCombined(frame)
 		for _, b in ipairs(rbtns) do
 			local s = pos[REAGENT_BAG .. ":" .. b:GetID()]
 			b.jdInBox = true
-			if s and s.col then
+			-- On another tab: out of sight, as the bag's own.
+			SetGone(b, s and s.gone)
+			SetFree(b, s and s.free)
+			if s and s.gone then
+				Put(b, -5000, 5000)
+				b.jdNoStrip = true
+			elseif s and s.col then
 				placed = placed + 1
 				if b:GetFrameLevel() ~= level then b:SetFrameLevel(level) end
 				if b.jdPrice then b.jdPrice.fs:GetParent():SetFrameLevel(level + 5) end
@@ -1989,16 +2152,29 @@ local function LayoutCombined(frame)
 	local base = heightOurs and frame.jdBaseH or h
 	frame.jdBaseH = base
 	-- The last row with no price strip (Empty, Quest): the strip's room kept
-	-- under it all the same, the Total row not right on it (user, 2026-12-08).
+	-- under it all the same, the money row not right on it (user, 2026-12-08).
 	local tail = (allRows > 0 and short[allRows - 1]) and (STEP - cellH) or 0
 	-- The game's grid has a gap between its rows but none under the last:
 	-- #ys * pitch takes one too many, given back here, and 3 more for the
 	-- section's border, so the last prices stay off the money line.
-	local under = pitch - cellH + 3
+	local under = (PRICES and pitch - gameH or 0) + 3
 	frame.jdH = base - #ys * pitch + Off(allRows) + shift + bands * BAND + tail + under
+	-- Few rows: still as tall as the icons at its side (user, 2026-12-25).
+	if ns.bagIconsHeight then frame.jdH = math.max(frame.jdH, ns.bagIconsHeight()) end
 	frame:SetHeight(frame.jdH)
+	frame.jdBaseW = frame:GetWidth() or 0
+	frame.jdW = frame.jdBaseW + wider
+	frame:SetWidth(frame.jdW)
+	ns.bagFitScrap()
+	-- A tab just clicked: the top left corner where it was (ShowTabs).
+	local keep = frame.jdKeepTop
+	if keep then
+		frame.jdKeepTop = nil
+		frame:ClearAllPoints()
+		frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", keep[1], keep[2])
+	end
 	if ns.bagLift then ns.bagLift(frame) end
-	lastLayout = { at = date("%H:%M:%S"), buttons = #btns, gameCols = C, gameRows = #ys, dx = dx,
+	lastLayout = { at = date("%H:%M:%S"), buttons = #btns, gameCols = gameC, cols = C, gameRows = #ys, dx = dx,
 		pitch = pitch, rows = rows, extra = #extra, reset = reset, shift = shift, reagent = reagentNote }
 end
 
@@ -2043,7 +2219,7 @@ local function BoxReagentBag(frame)
 	end
 	local c, pad = LOOK[GROUP_CRAFT].color, 2
 	-- The last row's price strips inside too.
-	bottom = bottom - (STRIP - 1)
+	bottom = bottom - ROOM
 	box:SetFrameLevel(math.max(frame:GetFrameLevel() + 1, btns[1]:GetFrameLevel()))
 	box:ClearAllPoints()
 	box:SetPoint("TOPLEFT", frame, "TOPLEFT", left - fl - pad, top - ft + pad)
@@ -2176,6 +2352,53 @@ local function SoonSpread()
 end
 ns.bagRelayout = SoonSpread
 
+-- Something typed in the search, or cleared: the whole bag, or the tab again.
+-- The window's top stays where it is.
+local function SearchChanged()
+	local cb = ContainerFrameCombinedBags
+	if not (cb and cb:IsShown()) or AutoSortOff() or Searching() == (bagTab.whole or false) then return end
+	local l, t = cb:GetLeft(), cb:GetTop()
+	cb.jdKeepTop = l and t and { l, t } or nil
+	SoonSpread()
+end
+
+-- A stack split (the game's own split window, or anyone's call): the slot
+-- after it opens now, and closes when what was split is off the cursor. Put
+-- down, it stays till the bags have changed (BAG_UPDATE_DELAYED) or half a
+-- second, so the layout does not jump twice. The cursor is looked at ten
+-- times a second, only while something split is held.
+local splitTicker
+local function EndSplit()
+	if splitTicker then splitTicker:Cancel() splitTicker = nil end
+	if not split then return end
+	split = nil
+	SoonSpread()
+end
+
+local function OnSplit(bag, slot)
+	if ns.Off() or AutoSortOff() then return end
+	local cb = ContainerFrameCombinedBags
+	if not (cb and cb:IsShown() and type(bag) == "number" and type(slot) == "number") then return end
+	local t = Item(bag, slot)
+	if not t then return end
+	if splitTicker then splitTicker:Cancel() end
+	split = { bag = bag, slot = slot, key = bag .. ":" .. slot, id = t.itemID }
+	local away = 0
+	splitTicker = C_Timer.NewTicker(0.1, function()
+		away = SplitHeld() and 0 or away + 1
+		if away >= 5 then EndSplit() end
+	end)
+	SoonSpread()
+end
+
+local function WatchSplit()
+	if C_Container and C_Container.SplitContainerItem then
+		hooksecurefunc(C_Container, "SplitContainerItem", OnSplit)
+	elseif SplitContainerItem then
+		hooksecurefunc("SplitContainerItem", OnSplit)
+	end
+end
+
 -- ------------------------------------------------------------ wiring
 local function OnBagShow(fr)
 	if ns.Off() then return end -- turned off (Options)
@@ -2270,7 +2493,11 @@ local function Lift(fr)
 	fr:ClearAllPoints()
 	fr:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left / s, newTop / s)
 end
-ns.bagLift = function(fr) pcall(Lift, fr) end
+ns.bagLift = function(fr)
+	pcall(Lift, fr)
+	-- The icons beside it: on the side with room (BankView).
+	if fr == ContainerFrameCombinedBags and ns.bagIcons then ns.bagIcons() end
+end
 
 local function PlaceMoved(fr)
 	if ns.Off() then return end -- turned off (Options)
@@ -2281,7 +2508,7 @@ local function PlaceMoved(fr)
 	if s <= 0 then return end
 	fr:ClearAllPoints()
 	fr:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x / s, p.y / s)
-	pcall(Lift, fr)
+	ns.bagLift(fr)
 end
 ns.bagPlaceMoved = PlaceMoved
 
@@ -2491,6 +2718,21 @@ end
 ns.bagSink = SinkBags
 
 local function WatchBagFrames()
+	-- The reagent bag opened alone (a click on its slot in the bag bar, its key):
+	-- the backpack opens too and takes it in, never a window of its own (user,
+	-- 2026-12-25). Only with the game's combined bag on. A frame later: the game
+	-- is still laying the reagent window out in its OnShow; unseen till then
+	-- (OnBagShow). In here: the main chunk is at Lua's 200-locals limit.
+	local function NotAlone()
+		if ns.Off() then return end -- turned off (Options)
+		local cb, m = ContainerFrameCombinedBags, ContainerFrameSettingsManager
+		if not cb or cb:IsShown() or not ReagentFrame() or type(OpenBackpack) ~= "function" then return end
+		if not (m and m.IsUsingCombinedBags and m:IsUsingCombinedBags()) then return end
+		-- On its own tab; the one before again when the bag shuts.
+		if bagTab.open ~= "reagents" then bagTab.open, bagTab.back = "reagents", bagTab.open end
+		local ok, err = pcall(OpenBackpack)
+		if not ok and BagAssistant_ReportError then BagAssistant_ReportError("BagValue reagent alone", err) end
+	end
 	local frames = { ContainerFrameCombinedBags }
 	for i = 1, (NUM_CONTAINER_FRAMES or 13) do frames[#frames + 1] = _G["ContainerFrame" .. i] end
 	for _, f in pairs(frames) do
@@ -2520,6 +2762,9 @@ local function WatchBagFrames()
 			end
 			f:HookScript("OnShow", OnBagShow)
 			f:HookScript("OnHide", OnBagHide)
+			f:HookScript("OnShow", function(self)
+				if self ~= ContainerFrameCombinedBags and self:GetID() == REAGENT_BAG then C_Timer.After(0, NotAlone) end
+			end)
 			-- The reagent bag shut while the backpack stays: open again.
 			f:HookScript("OnHide", function(self)
 				if self ~= ContainerFrameCombinedBags and self:GetID() == REAGENT_BAG then
@@ -2551,6 +2796,7 @@ local function WatchBagFrames()
 			C_Timer.After(0.1, Keep)
 		end
 		ns.bagKeepReagent = KeepSoon
+		if BagItemSearchBox then BagItemSearchBox:HookScript("OnTextChanged", SearchChanged) end
 		cb:HookScript("OnShow", KeepSoon)
 		hooksecurefunc(cb, "Raise", KeepSoon)
 		hooksecurefunc(cb, "SetFrameStrata", KeepSoon)
@@ -2560,6 +2806,8 @@ local function WatchBagFrames()
 		clicks:SetScript("OnEvent", function() if cb:IsShown() then KeepSoon() end end)
 		ContainerFrameCombinedBags:HookScript("OnHide", function(self)
 			self.jdReagentTries = nil
+			if bagTab.back then bagTab.open, bagTab.back = bagTab.back, nil end
+			AllBack()
 			if ns.Off() then return end
 			if NumSlots(REAGENT_BAG) > 0 and IsBagOpen and CloseBag and IsBagOpen(REAGENT_BAG) then
 				pcall(CloseBag, REAGENT_BAG)
@@ -2570,6 +2818,13 @@ local function WatchBagFrames()
 		hooksecurefunc("ToggleBag", function(id)
 			frameLog[#frameLog + 1] = date("%H:%M:%S") .. " ToggleBag " .. tostring(id)
 				.. " open=" .. tostring(IsBagOpen and IsBagOpen(id))
+			-- The reagent bag's slot or key pressed again: it shut only its
+			-- own window, the backpack it is shown in goes too.
+			local cb = ContainerFrameCombinedBags
+			if id == REAGENT_BAG and not ns.Off() and cb and cb:IsShown() and not ReagentFrame()
+				and NumSlots(REAGENT_BAG) > 0 and type(CloseBackpack) == "function" then
+				pcall(CloseBackpack)
+			end
 		end)
 	end
 end
@@ -2613,16 +2868,18 @@ end
 local function GameBags()
 	if sorting then StopSort() end
 	HidePrices()
+	SmallMoney(false)
 	wipe(hiddenTill)
 	for _, f in ipairs(AllBagFrames()) do
 		Look(f, false)
-		for _, l in ipairs(f.jdLabels or {}) do
-			l:Hide()
-			if l.box then l.box:Hide() end
-		end
 		if f.jdSnakeF then f.jdSnakeF:Hide() end
+		if f.jdTabs then f.jdTabs:Hide() end
 		if f.jdReagentBox then f.jdReagentBox:Hide() end
 		f.jdBoxed, f.jdGameLayout, f.jdReagentBtns = false, nil, nil
+		if f.jdW and f.jdBaseW then
+			f:SetWidth(f.jdBaseW)
+			f.jdW, f.jdBaseW = nil, nil
+		end
 		if f.jdScaled then
 			f:SetScale(f.jdGame or 1)
 			f.jdScaled, f.jdGame = nil, nil
@@ -2635,8 +2892,9 @@ local function GameBags()
 		end
 		for _, b in ipairs(btns) do
 			if type(b) == "table" and b.SetScale then
-				if b.jdHalf then b:SetScale(1) b.jdHalf = nil end
-				if b.jdGone then b:SetAlpha(1) b.jdGone = nil end
+				if b.jdHalf or b.jdBig then b:SetScale(1) b.jdHalf, b.jdBig = nil, nil end
+				SetGone(b, nil)
+				SetFree(b, nil)
 				if b.jdGameStrata then
 					b:SetFrameStrata(b.jdGameStrata)
 					b.jdGameStrata = nil
@@ -2848,6 +3106,7 @@ f:SetScript("OnEvent", function(_, event)
 				BagAssistantDB.bagSortOn1 = true
 			end
 			WatchBagFrames()
+			WatchSplit()
 			-- Turned off before this login: the game's look from the start.
 			if ns.Off() then GameBags() end
 			if type(UpdateContainerFrameAnchors) == "function" then
@@ -2879,7 +3138,10 @@ f:SetScript("OnEvent", function(_, event)
 		elseif event == "INVENTORY_SEARCH_UPDATE" then
 			-- Typing in the bag search: prices off the dimmed items.
 			SoonRefresh()
+			SearchChanged()
 		elseif event == "BAG_UPDATE_DELAYED" or event == "GET_ITEM_INFO_RECEIVED" then
+			-- What was split has landed: its empty slot is not needed any more.
+			if event == "BAG_UPDATE_DELAYED" and split and not SplitHeld() then EndSplit() end
 			SoonRefresh()
 			SoonSpread()
 			-- Something new in the bags (not our own moves).
@@ -2895,14 +3157,21 @@ f:SetScript("OnEvent", function(_, event)
 end)
 
 -- ------------------------------------------------------------ Sell Price
--- The game's own "Sell Price" line off the item tooltips (user, 2026-12-13):
--- the whole stack's price is under the item in the bag already. Back when
--- the addon is turned off (Options). The money line is the tooltip's own
+-- The game's own "Sell Price" line off the item tooltips where the price is
+-- said already: under the item in the bag (user, 2026-12-13), or, with no
+-- prices there (user, 2026-12-25), by Auctionator's Vendor line in the same
+-- tooltip. Back when the addon is turned off (Options). The money line is the tooltip's own
 -- OnTooltipAddMoney script: ours in its place, so nothing of ours runs
 -- inside the game's tooltip code; only on a client without that script,
 -- the tooltip data's SellPrice line skipped.
 do
-	local function Hidden() return not ns.Off() end
+	local function VendorLine()
+		local C = Auctionator and Auctionator.Config
+		if not (C and C.Get and C.Options and C.Options.VENDOR_TOOLTIPS) then return false end
+		local ok, on = pcall(C.Get, C.Options.VENDOR_TOOLTIPS)
+		return ok and on and true or false
+	end
+	local function Hidden() return not ns.Off() and (PRICES or VendorLine()) end
 	local swapped = false
 	for _, tip in ipairs({ GameTooltip, ItemRefTooltip }) do
 		if tip and tip.HasScript and tip:HasScript("OnTooltipAddMoney") then
@@ -2917,6 +3186,85 @@ do
 		and Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.SellPrice then
 		TooltipDataProcessor.AddLinePreCall(Enum.TooltipDataLineType.SellPrice, function()
 			if Hidden() then return true end
+		end)
+	end
+end
+
+-- ------------------------------------------------------------ how many
+-- In an item's tooltip, how many of it are in the bags, all stacks together
+-- (user, 2026-12-25). Under it how many are in the bank,
+-- as it was on the last visit (BankView keeps it).
+do
+	-- By name too: rings "of Fire Protection" and "of the Bear" are one itemID.
+	local function Same(link) return link and link:match("%[(.-)%]") end
+	local function CountOf(id, link)
+		local name, n = Same(link), 0
+		local function Add(bag)
+			for slot = 1, NumSlots(bag) do
+				local t = Item(bag, slot)
+				if t and t.itemID == id and (not name or (Same(t.hyperlink) or name) == name) then
+					n = n + (t.stackCount or 1)
+				end
+			end
+		end
+		for bag = 0, LastBag() do Add(bag) end
+		if REAGENT_BAG > LastBag() then Add(REAGENT_BAG) end
+		return n
+	end
+	local function BankCount(id, link)
+		local saved = type(BagAssistantDB) == "table" and BagAssistantDB.bankSaved
+		local name, n = Same(link), 0
+		for _, c in ipairs(type(saved) == "table" and saved.containers or {}) do
+			for _, it in pairs(c.items or {}) do
+				if it.id == id and (not name or (Same(it.link) or name) == name) then n = n + (it.n or 1) end
+			end
+		end
+		return n
+	end
+	-- "x5" in line with Auctionator's prices in the same tooltip (user,
+	-- 2026-12-25): the number under the copper's coin, COIN wide, the x close
+	-- before it. A longer number ends where the coin does.
+	local COIN = 12
+	-- Room of w: a corner of the round coin's picture, where there is nothing.
+	local function Room(w)
+		w = math.floor(w + 0.5)
+		return w > 0 and "|TInterface\\MoneyFrame\\UI-CopperIcon:1:" .. w .. ":0:0:64:64:0:1:0:1|t" or ""
+	end
+	local ruler
+	local function Width(text)
+		ruler = ruler or CreateFrame("Frame"):CreateFontString(nil, "ARTWORK", "GameTooltipText")
+		ruler:SetText(text)
+		return ruler:GetStringWidth() or 0
+	end
+	local function Times(n)
+		local free = math.max(0, COIN - Width(n))
+		local left = math.floor(free / 2 + 0.5)
+		return "x" .. Room(math.max(2, left)) .. n .. Room(free - left)
+	end
+	local function AddCount(tip, data)
+		if ns.Off() or tip ~= GameTooltip then return end
+		-- The All view says it itself, place by place.
+		local owner = tip.GetOwner and tip:GetOwner()
+		if type(owner) == "table" and owner.src then return end
+		local link = type(data) == "table" and data.hyperlink or nil
+		if not link and tip.GetItem then link = select(2, tip:GetItem()) end
+		local id = type(data) == "table" and data.id or link and tonumber(link:match("item:(%d+)"))
+		if not id then return end
+		local n = CountOf(id, link)
+		if n > 0 then tip:AddDoubleLine("In bags", Times(n), 1, 0.82, 0, 1, 1, 1) end
+		local b = BankCount(id, link)
+		if b > 0 then tip:AddDoubleLine("In bank", Times(b), 1, 0.82, 0, 1, 1, 1) end
+	end
+	if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+		TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data) pcall(AddCount, tip, data) end)
+	elseif GameTooltip and GameTooltip.HookScript then
+		-- Once per item: the game calls this twice for a recipe.
+		local done
+		GameTooltip:HookScript("OnTooltipCleared", function() done = nil end)
+		GameTooltip:HookScript("OnTooltipSetItem", function(tip)
+			if done then return end
+			done = true
+			pcall(AddCount, tip)
 		end)
 	end
 end

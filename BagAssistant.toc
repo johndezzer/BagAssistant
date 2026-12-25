@@ -1,6 +1,6 @@
 ## Interface: 11509, 20506, 16001
 ## Title: Bag Assistant
-## Notes: Vendor and auction prices under every bag slot, bags sorted by section and price, one combined bag you can drag, a bank view, quick mail attachments.
+## Notes: What your bags are worth, bags sorted by section and price, one combined bag you can drag, a bank view, quick mail attachments.
 ## Version: 0.6.0
 ## Author: John Dezzer
 ## OptionalDeps: JohnDezzerAdventurerAssistant, Auctionator

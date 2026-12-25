@@ -5,20 +5,20 @@ For World of Warcraft Forever.
 ## Install these too
 
 - **[Auctionator](https://www.curseforge.com/wow/addons/auctionator)**: the
-  auction prices under the items, the Total and the order by price come
-  from its scans. Without Auctionator only the vendor's prices are shown.
+  auction prices in the item tooltips and the order by price come from its
+  scans. Without Auctionator only the vendor's prices are shown.
 
 Bag Assistant still loads without it. Also used when installed: **[Auction
-House Assistant](https://github.com/johndezzer/AuctionHouseAssistant)** (an arrow on items whose auction price is moving) and
-**[Scrap](https://www.curseforge.com/wow/addons/scrap)** (what it will sell, in the bag's total).
+House Assistant](https://github.com/johndezzer/AuctionHouseAssistant)** (its auction prices for the order) and
+**[Scrap](https://www.curseforge.com/wow/addons/scrap)** (what it will sell, and for how much).
 
 ## What it's for
 
 Your bags fill up with things you can't price at a glance: is this stack
 of cloth worth keeping, is that green worth more on the auction house than
 at the vendor, what is all of it worth together? And the stuff you need is
-mixed in with the stuff you don't. Bag Assistant puts a price on every
-slot, sorts the bags so the valuable things sit on top, and lets you see
+mixed in with the stuff you don't. Bag Assistant adds up
+what it is all worth, sorts the bags so the valuable things sit on top, and lets you see
 your bank and guild bank from anywhere.
 
 ## How it helps
@@ -29,18 +29,18 @@ your bank and guild bank from anywhere.
 hover an item one at a time. You sell to the vendor what would have gone
 for gold on the auction house, or the other way round.
 
-**How it's solved:** with the bags open, every slot has its stack's price
-right under it:
+**How it's solved:** hover an item for its prices, and the open bag adds
+them up:
 
 - **Auction price first.** The lowest price for one on the auction house in
-  your last Auctionator scan, times the stack, in light blue. When the
-  auction house has none, the vendor's price, in white.
+  your last Auctionator scan, times the stack. When the auction house has
+  none, the vendor's price.
+- **How many you have:** the tooltip counts all the stacks in your bags, and in
+  the bank as of your last visit.
 - **A total** at the bottom of the bag, and what Scrap will sell your junk
   for.
-- **Price moves.** With Auction House Assistant, an arrow in the corner of
-  an item whose auction price is going up or down.
-- The game's own "Sell Price" line leaves the item tooltips, since the
-  price is already under the item.
+- The slots themselves show no prices, only big icons. The game's own "Sell
+  Price" line leaves the tooltip when Auctionator's Vendor line is there.
 
 ### Finding things in your bags
 
@@ -55,20 +55,25 @@ so it works in combat too:
   then Crafting split by trade (Herbs, Cloth, Leather, Metal & Stone,
   Cooking, Elemental, Enchanting, Parts), then Recipes, Quest items and
   Scrap. Each section has its label and its colour.
-- **By price inside each section,** the most valuable stack first.
+- **By price inside each section,** the most valuable stack first,
+  all stacks of one item together.
 - **One bag.** All your bags (the reagent bag too) in one window you can
   drag anywhere. It sits under other windows, so it never covers the
   auction house or a vendor.
-- **Comp** packs the sections tight, with no gaps between them, for when
-  your bags are full.
-- The sections can be turned off: the game's own order, and the prices stay.
+- **Packed tight.** The sections follow one another with no gaps, then empty
+  slots to the end of the row.
+- **Tabs** under the search show one kind of item: Gear, Use, Materials,
+  Recipes, Reagents (what is in the reagent bag), Quest, Scrap or Other (and Shards on
+  a warlock). A search
+  looks through the whole bag.
+- The sections can be turned off: the game's own order.
 
 ### The bank, from anywhere
 
 **The problem:** you're out in the world and can't remember whether those
 twenty Silk Cloth are in your bank or in the guild bank.
 
-**How it's solved:** tabs on the side of the bag:
+**How it's solved:** icons beside the bag:
 
 - **Bank** and **Guild bank:** what was there on your last visit, priced,
   in the game's own order.

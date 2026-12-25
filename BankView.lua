@@ -1,10 +1,11 @@
 -- Bank and Guild bank tabs on the Combined Backpack (user, 2026-12-07):
---  * Three tabs on its left side: Bag (the backpack as it is), Bank, Guild bank.
+--  * Icons down its left side: Bag (the backpack as it is), Bank,
+--    Guild bank and All.
 --  * The bank and the guild bank are kept from the last visit to each: every
 --    item in the game's own order (nothing sorted), with its vendor price.
 --  * The bank is one grid, its parts one after another, no tabs of its own
 --    (user: "why split it?"); the guild bank keeps its tabs, as in the game.
---  * "All" under the tabs, on every tab: bag, bank and guild bank together,
+--  * All: bag, bank and guild bank together,
 --    the same item in one cell, in the bag's sections, priciest first.
 -- The bank's order is read off the game's own bank window while it is open
 -- (where each slot's button sits); until then a plain grid.
@@ -18,17 +19,27 @@ local Container = C_Container or {}
 -- price strip right under its item, the next row right under the strip.
 local CELL, GAP, VGAP = 37, 5, -1
 local PAD, TOP, SUBTABS, FOOT, HEAD = 10, 30, 34, 22, 14
-local MIN_W = 260
+-- How much bigger than the game's a slot is (BagValue: SLOT_SCALE); CELL and
+-- GAP are with it.
+local BIG = 1
 
 local function Sizes()
 	local c = ns.bagCell
 	if c and c.w and c.w > 10 then
 		CELL = c.w
 		GAP = math.max(1, (c.dx or c.w + 5) - c.w)
+		BIG = c.scale or 1
+		-- No prices under the items: the rows as far apart as the columns.
+		if not ns.bagPrices then VGAP = GAP end
 	end
 end
 
 local function Strip() return ns.bagStrip or 12 end
+-- A row and the price strip under it.
+local function RowH()
+	if not ns.bagPrices then return CELL + VGAP end
+	return CELL + (Strip() + VGAP) * BIG
+end
 
 local function DB()
 	if type(BagAssistantDB) ~= "table" then BagAssistantDB = {} end
@@ -392,7 +403,7 @@ end
 local view = "bag"
 local sel = { bank = 1, guild = 1 }
 local scroll = {}
-local holder, panel, allBox, compactBox
+local holder, panel
 local tabButtons = {}
 
 -- As in the bag (BagValue Value; user, 2026-12-13): the auction's lowest
@@ -433,7 +444,21 @@ local function GridBlock(items, layout, n)
 	return b
 end
 
-local function BankBlocks()
+-- The slots in their own order, in rows as long as the bag's: every window as
+-- wide as the bag, nothing jumps from tab to tab (user, 2026-12-25).
+local function Flow(blocks, C)
+	local all = { cells = {}, cols = C, rows = 1 }
+	for _, b in ipairs(blocks) do
+		for _, cell in ipairs(b.cells) do
+			local k = #all.cells
+			all.cells[k + 1] = { c = k % C, r = math.floor(k / C), it = cell.it }
+		end
+	end
+	all.rows = math.max(1, math.ceil(#all.cells / C))
+	return { all, cols = C }
+end
+
+local function BankBlocks(C)
 	local s = DB().bankSaved
 	if not (s and s.containers) then return end
 	-- What the bank window shows first, in its order; then the bank's other
@@ -450,8 +475,16 @@ local function BankBlocks()
 	for _, c in ipairs(rest) do first[#first + 1] = c end
 	if #first == 0 then return end
 	local blocks = {}
-	for _, c in ipairs(first) do blocks[#blocks + 1] = GridBlock(c.items or {}, LayoutFor(c.bag, c.n), c.n) end
-	return blocks, s
+	for _, c in ipairs(first) do
+		local b = GridBlock(c.items or {}, LayoutFor(c.bag, c.n), c.n)
+		-- As read in the bank's window: row by row.
+		table.sort(b.cells, function(x, y)
+			if x.r ~= y.r then return x.r < y.r end
+			return x.c < y.c
+		end)
+		blocks[#blocks + 1] = b
+	end
+	return Flow(blocks, C), s
 end
 
 -- Everything together: the bags as they are now, the kept bank and guild
@@ -571,6 +604,7 @@ local function AllBlocks(C, side)
 		end
 	end
 	blocks.side = R and true or nil
+	blocks.cols = C
 	return blocks, sums, unknown
 end
 
@@ -579,7 +613,33 @@ local TABS = {
 	{ key = "bag", icon = "Interface\\Icons\\INV_Misc_Bag_08", label = "Bag" },
 	{ key = "bank", icon = "Interface\\Icons\\INV_Box_02", label = "Bank" },
 	{ key = "guild", icon = "Interface\\Icons\\INV_Shirt_GuildTabard_01", label = "Guild bank" },
+	{ key = "all", icon = "Interface\\Icons\\INV_Misc_Spyglass_03", label = "All in one" },
 }
+-- One under another outside the window's left edge, from under its round
+-- portrait. As big as one slot and as far apart as the slots, the same beside
+-- every window: neither stretched nor spread to its height (user, 2026-12-25).
+local ICON, ICON_GAP, ICONS_TOP = 48, 6, 40
+-- The least height of that window: down to the last one's bottom (user,
+-- 2026-12-25: with one row the window was shorter than the icons).
+ns.bagIconsHeight = function()
+	local w, gap = ICON, ICON_GAP
+	local c = ns.bagCell
+	if c then w, gap = c.w, math.max(2, c.dx - c.w) end
+	return ICONS_TOP + #TABS * (w + gap) - gap
+end
+local function SizeIcons()
+	local c = ns.bagCell
+	if not c or (ICON == c.w and holder.sized) then return end
+	holder.sized = true
+	ICON, ICON_GAP = c.w, math.max(2, c.dx - c.w)
+	holder:SetSize(ICON, #TABS * (ICON + ICON_GAP) - ICON_GAP)
+	for i, b in ipairs(tabButtons) do
+		b:SetSize(ICON, ICON)
+		b:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -(i - 1) * (ICON + ICON_GAP))
+		-- The gap under it is its own too.
+		if i < #TABS then b:SetHitRectInsets(0, 0, 0, -ICON_GAP) end
+	end
+end
 
 -- A click on the tabs or the bank view brings the backpack, and them with it
 -- (Restack), over the other windows, as a click on the backpack itself does.
@@ -613,28 +673,78 @@ local function FitPrice(fs, value)
 	if font then fs:SetFont(font, math.floor(fs.baseSize + 0.5), "OUTLINE") end
 	for drop = 0, 2 do
 		fs:SetText(ns.bagShort and ns.bagShort(value, drop) or tostring(value))
-		if (fs:GetStringWidth() or 0) <= CELL - 2 then return end
+		if (fs:GetStringWidth() or 0) <= CELL / BIG - 2 then return end
+	end
+end
+
+-- One of the backpack's own buttons, to take the looks from.
+local function BagButton()
+	local cb = ContainerFrameCombinedBags
+	for _, b in ipairs(cb and cb.Items or {}) do
+		if b.IconBorder then return b end
+	end
+end
+
+local function CopyTexture(t, from)
+	if type(from) ~= "table" then return false end
+	local atlas = from.GetAtlas and from:GetAtlas()
+	if atlas then return (pcall(t.SetAtlas, t, atlas)) end
+	local tex = from.GetTexture and from:GetTexture()
+	if not tex then return false end
+	t:SetTexture(tex)
+	if from.GetTexCoord then t:SetTexCoord(from:GetTexCoord()) end
+	return true
+end
+
+local function EmptySlot(t, like)
+	if like then
+		if CopyTexture(t, like.ItemSlotBackground) then return end
+		if like.emptyBackgroundTexture then
+			t:SetTexture(like.emptyBackgroundTexture)
+			return
+		end
+	end
+	local atlas = like and like.emptyBackgroundAtlas or "bags-item-slot64"
+	if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) and pcall(t.SetAtlas, t, atlas) then return end
+	t:SetTexture("Interface\\Buttons\\UI-Slot-Background")
+	t:SetTexCoord(0, 0.640625, 0, 0.640625)
+end
+
+-- The frame in the quality's colour: by the game's own function, as in the bag.
+local function QualityFrame(b, it)
+	b.IconBorder:Hide()
+	if not (it and it.q) then return end
+	if SetItemButtonQuality and pcall(SetItemButtonQuality, b, it.q, it.link, true) then return end
+	local col = it.q >= 1 and (BAG_ITEM_QUALITY_COLORS and BAG_ITEM_QUALITY_COLORS[it.q]
+		or ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[it.q])
+	if col then
+		b.IconBorder:SetVertexColor(col.r, col.g, col.b)
+		b.IconBorder:Show()
 	end
 end
 
 local function Cell(i)
 	if cells[i] then return cells[i] end
 	local b = CreateFrame("Button", nil, panel.content)
-	b:SetSize(CELL, CELL)
-	b.jdSize = CELL
+	-- The empty slot, the icon and the quality's frame as on the bag's own
+	-- buttons (user, 2026-12-25: "the same texture").
+	local like = BagButton()
 	b.slot = b:CreateTexture(nil, "BACKGROUND")
 	b.slot:SetAllPoints()
-	b.slot:SetTexture("Interface\\Buttons\\UI-Slot-Background")
-	b.slot:SetTexCoord(0, 0.640625, 0, 0.640625)
+	EmptySlot(b.slot, like)
 	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetPoint("TOPLEFT", 1, -1)
-	b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-	b.border = Edges(b, 1)
+	b.icon:SetAllPoints()
+	b.IconBorder = b:CreateTexture(nil, "OVERLAY")
+	b.IconBorder:SetAllPoints()
+	if not (like and CopyTexture(b.IconBorder, like.IconBorder)) then
+		b.IconBorder:SetTexture("Interface\\Common\\WhiteIconFrame")
+	end
+	b.IconBorder:Hide()
 	b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
-	b.count:SetPoint("BOTTOMRIGHT", -2, 2)
+	b.count:SetPoint("BOTTOMRIGHT", -5, 2)
 	-- Where it is, in All: B bank, G guild bank (nothing: the bags).
 	b.where = b:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
-	b.where:SetPoint("TOPLEFT", 2, -2)
+	b.where:SetPoint("TOPLEFT", 4, -4)
 	b.strip = b:CreateTexture(nil, "BACKGROUND")
 	b.strip:SetColorTexture(0, 0, 0, 0.85)
 	b.strip:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, 0)
@@ -667,6 +777,15 @@ local function Cell(i)
 	return b
 end
 
+-- Scaled, so its count and price grow with it, as in the bag; x, y: in the
+-- content's units.
+local function PlaceCell(b, x, y)
+	b:SetScale(BIG)
+	b:SetSize(CELL / BIG, CELL / BIG)
+	b:ClearAllPoints()
+	b:SetPoint("TOPLEFT", panel.content, "TOPLEFT", x / BIG, y / BIG)
+end
+
 local function FillCell(b, it)
 	b.link, b.src = it and it.link, it and it.src
 	if not it then
@@ -675,7 +794,7 @@ local function FillCell(b, it)
 		b.where:Hide()
 		b.strip:Hide()
 		b.price:Hide()
-		Paint(b.border, 0, 0, 0, 0)
+		QualityFrame(b)
 		return
 	end
 	local icon = it.icon
@@ -697,11 +816,12 @@ local function FillCell(b, it)
 	end
 	b.where:SetText(tag)
 	b.where:SetShown(tag ~= "")
-	local col = it.q and it.q >= 2 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[it.q]
-	if col then Paint(b.border, col.r, col.g, col.b, 0.9) else Paint(b.border, 0, 0, 0, 0) end
-	b.strip:Show()
+	QualityFrame(b, it)
+	b.strip:SetShown(ns.bagPrices)
 	local v, unknown, fromAH = Value(it)
-	if v > 0 then
+	if not ns.bagPrices then
+		b.price:Hide() -- on hover only, as in the bag
+	elseif v > 0 then
 		-- The auction's price light blue, the vendor's white (BagValue).
 		if fromAH then b.price:SetTextColor(0.45, 0.8, 1) else b.price:SetTextColor(1, 1, 1) end
 		FitPrice(b.price, v)
@@ -820,6 +940,32 @@ local function MakePanel()
 	panel.close:SetScript("OnClick", function()
 		if CloseAllBags then CloseAllBags() end
 	end)
+	-- Dragged by its title, in combat too (user, 2026-12-25): the backpack
+	-- under it moves, by its own drag (BagValue MakeMovable: its place is kept),
+	-- and the view and the icons with it.
+	local grip = CreateFrame("Frame", nil, panel)
+	panel.grip = grip
+	grip:SetPoint("TOPLEFT", 4, -4)
+	grip:SetPoint("BOTTOMRIGHT", panel, "TOPRIGHT", -32, -28)
+	grip:EnableMouse(true)
+	grip:RegisterForDrag("LeftButton")
+	grip:SetScript("OnMouseDown", RaiseBag)
+	grip:SetScript("OnDragStart", function(self)
+		local h = cb:GetScript("OnDragStart")
+		if not h then return end
+		self.moving = true
+		h(cb)
+	end)
+	local function Drop(self)
+		if not self.moving then return end
+		self.moving = nil
+		local h = cb:GetScript("OnDragStop")
+		if h then h(cb) end
+		-- As tall as the screen below its new top has room for.
+		if panel:IsShown() then Redraw() end
+	end
+	grip:SetScript("OnDragStop", Drop)
+	grip:SetScript("OnHide", Drop) -- closed while dragged
 	panel.msg = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	panel.msg:SetPoint("CENTER")
 	panel.total = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -841,14 +987,14 @@ local function MakePanel()
 	panel.clip:SetScript("OnMouseWheel", function(_, delta)
 		local key = ViewKey()
 		local most = math.max(0, (panel.contentH or 0) - (panel.clipH or 0))
-		scroll[key] = math.max(0, math.min(most, (scroll[key] or 0) - delta * (CELL + Strip() + VGAP)))
+		scroll[key] = math.max(0, math.min(most, (scroll[key] or 0) - delta * RowH()))
 		Redraw()
 	end)
 end
 
 local function UpdateTabs()
 	for _, b in ipairs(tabButtons) do
-		local on = b.key == view
+		local on = b.key == ViewKey()
 		if on then Paint(b.edges, 1, 0.82, 0, 1) else Paint(b.edges, 0.35, 0.35, 0.35, 1) end
 		local has = true
 		if b.key == "bank" then
@@ -857,12 +1003,7 @@ local function UpdateTabs()
 			has = SavedGuild() ~= nil
 		end
 		if b.icon.SetDesaturated then b.icon:SetDesaturated(not has) end
-		b.icon:SetAlpha(has and 1 or 0.6)
-	end
-	if allBox then allBox:SetChecked(AllOn()) end
-	if compactBox then
-		compactBox:SetChecked(DB().bagCompact ~= false)
-		compactBox:SetShown(not AllOn() and view == "bag")
+		b.icon:SetAlpha(on and 1 or has and 0.6 or 0.4)
 	end
 end
 
@@ -905,6 +1046,36 @@ local function Stack()
 	stackedAt = strata .. ":" .. (panel and "p" or "")
 end
 
+-- The game's split stack window opens at the item, over the bag's left edge:
+-- the tabs lay over it and hid its Okay (user, 2026-12-24). While it is
+-- open, one strata over the tabs, unless it is there already; its own again
+-- when it shuts, as vendors and others use it too.
+local function SplitOverTabs(sf)
+	local function Tree(fr, fn)
+		fn(fr)
+		for _, c in ipairs({ fr:GetChildren() }) do Tree(c, fn) end
+	end
+	sf:HookScript("OnShow", function()
+		if ns.Off() or not (holder and holder:IsShown()) then return end
+		local at = {}
+		for i, v in ipairs(STRATA) do at[v] = i end
+		local tabs = holder:GetFrameStrata()
+		if (at[sf:GetFrameStrata()] or 0) > (at[tabs] or 0) then return end
+		local want = Above(tabs)
+		-- All read first: a child may follow its parent's new strata.
+		Tree(sf, function(fr) fr.jdGameStrata = fr:GetFrameStrata() end)
+		Tree(sf, function(fr) fr:SetFrameStrata(want) end)
+	end)
+	sf:HookScript("OnHide", function()
+		Tree(sf, function(fr)
+			if fr.jdGameStrata then
+				fr:SetFrameStrata(fr.jdGameStrata)
+				fr.jdGameStrata = nil
+			end
+		end)
+	end)
+end
+
 -- A frame and its parents, strata:level each, for the debug line below.
 local function Describe(fr)
 	if not fr then return "nil" end
@@ -934,7 +1105,7 @@ local function WatchClick()
 		end
 		if not ours and DEFAULT_CHAT_FRAME then
 			DEFAULT_CHAT_FRAME:AddMessage("|cffffd200BA debug:|r the click went to " .. Describe(focus)
-				.. "; All is " .. Describe(allBox))
+				.. "; All is " .. Describe(tabButtons[#tabButtons]))
 		end
 	end
 end
@@ -956,15 +1127,30 @@ local function Anchor()
 	local s = Scale()
 	holder:SetScale(s)
 	holder:ClearAllPoints()
+	-- The left edge of what is seen: the bank view may be narrower than the
+	-- backpack. No room between it and the screen's edge: at the right side.
 	local host = (panel and panel:IsShown()) and panel or cb
-	holder:SetPoint("TOPRIGHT", host, "TOPLEFT", 1, -30)
+	SizeIcons()
+	local edge = host:GetLeft()
+	-- With still less room at the right, they stay at the left.
+	local far, wide = cb:GetRight(), UIParent:GetWidth()
+	holder.right = edge and edge < ICON + 2
+		and not (far and wide and wide > 0 and wide / s - far < edge) or false
+	if holder.right then
+		holder:SetPoint("TOPLEFT", cb, "TOPRIGHT", 0, -ICONS_TOP)
+	else
+		holder:SetPoint("TOPRIGHT", host, "TOPLEFT", 0, -ICONS_TOP)
+	end
 	if panel then panel:SetScale(s) end
 	Stack()
 end
 
+-- The backpack moved, or laid out again (BagValue).
+ns.bagIcons = function() pcall(Anchor) end
+
 -- Lays out the blocks in the content frame; returns its width and height.
 local function Render(blocks, W)
-	local dx, dy = CELL + GAP, CELL + Strip() + VGAP
+	local dx, dy = CELL + GAP, RowH()
 	if blocks.side then
 		local total, deepest = 1, 0
 		for _, b in ipairs(blocks) do
@@ -972,7 +1158,7 @@ local function Render(blocks, W)
 			deepest = math.max(deepest, b.rows)
 		end
 		local gridW = total * dx - GAP
-		W = math.max(MIN_W, gridW + 2 * PAD)
+		W = math.max(W, gridW + 2 * PAD)
 		local x0 = math.floor((W - gridW) / 2)
 		local n = 0
 		for h, b in ipairs(blocks) do
@@ -989,12 +1175,7 @@ local function Render(blocks, W)
 			for _, cell in ipairs(b.cells) do
 				n = n + 1
 				local btn = Cell(n)
-				if btn.jdSize ~= CELL then
-					btn:SetSize(CELL, CELL)
-					btn.jdSize = CELL
-				end
-				btn:ClearAllPoints()
-				btn:SetPoint("TOPLEFT", panel.content, "TOPLEFT", bx + cell.c * dx, -(HEAD + 3 + cell.r * dy))
+				PlaceCell(btn, bx + cell.c * dx, -(HEAD + 3 + cell.r * dy))
 				FillCell(btn, cell.it)
 				btn:Show()
 			end
@@ -1008,11 +1189,10 @@ local function Render(blocks, W)
 		end
 		return W, HEAD + 3 + deepest * dy - VGAP + 2, x0
 	end
-	local cols = 1
+	local cols = blocks.cols or 1
 	for _, b in ipairs(blocks) do cols = math.max(cols, b.cols) end
 	local gridW = cols * dx - GAP
-	-- No black margins (user, 2026-12-07): as wide as the cells.
-	W = math.max(MIN_W, gridW + 2 * PAD)
+	W = math.max(W, gridW + 2 * PAD)
 	local x0 = math.floor((W - gridW) / 2)
 	local y, n, h = 0, 0, 0
 	for bi, b in ipairs(blocks) do
@@ -1034,12 +1214,7 @@ local function Render(blocks, W)
 		for _, cell in ipairs(b.cells) do
 			n = n + 1
 			local btn = Cell(n)
-			if btn.jdSize ~= CELL then
-				btn:SetSize(CELL, CELL)
-				btn.jdSize = CELL
-			end
-			btn:ClearAllPoints()
-			btn:SetPoint("TOPLEFT", panel.content, "TOPLEFT", x0 + cell.c * dx, -(y + cell.r * dy))
+			PlaceCell(btn, x0 + cell.c * dx, -(y + cell.r * dy))
 			FillCell(btn, cell.it)
 			btn:Show()
 		end
@@ -1080,7 +1255,7 @@ Redraw = function()
 	panel.msg:Hide()
 	panel.when:SetText("")
 	Sizes()
-	-- The totals in the font of the bag's own Total (user, 2026-12-07).
+	-- The sums in the font of the bag's own money line (user, 2026-12-07).
 	local font, size, flags
 	if ns.bagMoneyFont then font, size, flags = ns.bagMoneyFont() end
 	if font and size then
@@ -1088,12 +1263,13 @@ Redraw = function()
 		panel.gold:SetFont(font, size, flags)
 		FOOT = math.max(22, math.ceil(size) + 12)
 	end
-	local W = cb:GetWidth() or 400
+	-- As wide as the backpack, and its rows as long.
+	local W = cb.jdW or cb:GetWidth() or 400
+	local C = ns.bagCell and ns.bagCell.cols or math.max(4, math.floor((W - 2 * PAD + GAP) / (CELL + GAP)))
 	local blocks, why, title, sub = nil, nil, "", false
 	local allParts -- All: "Bag 4g 42s", ... laid out below
 	if key == "all" then
 		title = "All: bag, bank, guild bank"
-		local C = math.max(4, math.floor((W - 2 * PAD + GAP) / (CELL + GAP)))
 		local sums, unknown
 		blocks, sums, unknown = AllBlocks(C, false)
 		if #blocks == 0 then why = "Nothing here yet." end
@@ -1107,17 +1283,9 @@ Redraw = function()
 	elseif key == "bank" then
 		title = "Bank"
 		local s
-		blocks, s = BankBlocks()
+		blocks, s = BankBlocks(C)
 		if blocks then
 			panel.when:SetText(When(s.at))
-			local total, unknown = 0, false
-			for _, c in ipairs(s.containers) do
-				for _, it in pairs(c.items or {}) do
-					local v, u = Value(it)
-					total, unknown = total + v, unknown or u
-				end
-			end
-			panel.total:SetText("Total: " .. Money(total, unknown))
 		else
 			why = "Visit your bank once: it is kept here."
 		end
@@ -1164,10 +1332,12 @@ Redraw = function()
 			end
 			sub = true
 			local tab = tabs[k]
-			blocks = { GridBlock(tab.items or {}, GuildLayout(), 98) }
+			blocks = Flow({ GridBlock(tab.items or {}, GuildLayout(), 98) }, C)
 			if tab.locked and not (tab.items and next(tab.items)) then why = "This tab is closed to you." end
-			panel.total:SetText((#tabs > 1 and ("This tab: " .. Money(cur, curUnknown) .. "    All: ") or "Total: ")
-				.. Money(all, allUnknown))
+			-- One tab: no Total (user, 2026-12-25).
+			if #tabs > 1 then
+				panel.total:SetText("This tab: " .. Money(cur, curUnknown) .. "    All: " .. Money(all, allUnknown))
+			end
 			if gb.money then panel.gold:SetText("Gold: " .. Money(gb.money)) end
 		end
 	end
@@ -1190,7 +1360,7 @@ Redraw = function()
 	panel.total:SetPoint("BOTTOMLEFT", PAD, BOTTOM)
 	panel.gold:ClearAllPoints()
 	panel.gold:SetPoint("BOTTOMRIGHT", -PAD, BOTTOM)
-	local hasFoot = (panel.total:GetText() or "") ~= ""
+	local hasFoot = (panel.total:GetText() or "") ~= "" or (panel.gold:GetText() or "") ~= ""
 	local extra = 0
 	-- All: the places' sums along the bottom, the first at the left edge, the
 	-- last at the right, the gaps between them equal (user, 2026-12-08).
@@ -1226,7 +1396,13 @@ Redraw = function()
 		end
 		if stacked then extra = (n - 1) * (lineH + 2) end
 	end
-	local foot = BOTTOM + extra + lineH + 2 * SPACE + 4
+	-- The guild bank's total and gold too wide for one line: the total over it.
+	if (panel.gold:GetText() or "") ~= "" and (panel.total:GetStringWidth() or 0) + (panel.gold:GetStringWidth() or 0)
+		+ MIN_GAP > W - 2 * PAD then
+		extra = lineH + 2
+		panel.total:SetPoint("BOTTOMLEFT", PAD, BOTTOM + extra)
+	end
+	local foot = hasFoot and BOTTOM + extra + lineH + 2 * SPACE + 4 or BOTTOM
 	if not panel.sep then
 		panel.sep = panel:CreateTexture(nil, "ARTWORK")
 		panel.sep:SetColorTexture(0.6, 0.6, 0.6, 0.5)
@@ -1258,7 +1434,7 @@ Redraw = function()
 	end
 	panel:ClearAllPoints()
 	panel:SetPoint("TOPRIGHT", cb, "TOPRIGHT", 0, 0)
-	panel:SetSize(W, top + clipH + foot)
+	panel:SetSize(W, math.max(top + clipH + foot, ns.bagIconsHeight()))
 	Anchor()
 end
 
@@ -1345,7 +1521,7 @@ ns.bagAway = function() return panel and panel:IsShown() and true or false end
 
 local function MakeTabs()
 	holder = CreateFrame("Frame", nil, UIParent)
-	holder:SetSize(36, #TABS * 40 + 92)
+	holder:SetSize(ICON, #TABS * (ICON + ICON_GAP) - ICON_GAP)
 	holder:Hide()
 	-- The backpack raised or lowered among the other windows: tabs and bank
 	-- view follow it, when its strata is set and when they show.
@@ -1361,26 +1537,28 @@ local function MakeTabs()
 	for i, def in ipairs(TABS) do
 		local b = CreateFrame("Button", nil, holder)
 		b.key = def.key
-		b:SetSize(36, 36)
-		b:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, -(i - 1) * 40)
+		b:SetSize(ICON, ICON)
+		b:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -(i - 1) * (ICON + ICON_GAP))
 		b.bg = b:CreateTexture(nil, "BACKGROUND")
 		b.bg:SetAllPoints()
 		b.bg:SetColorTexture(0, 0, 0, 0.85)
 		b.icon = b:CreateTexture(nil, "ARTWORK")
-		b.icon:SetPoint("TOPLEFT", 3, -3)
-		b.icon:SetPoint("BOTTOMRIGHT", -3, 3)
+		b.icon:SetPoint("TOPLEFT", 1, -1)
+		b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
 		b.icon:SetTexture(def.icon)
 		b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-		b.edges = Edges(b, 2)
+		b.edges = Edges(b, 1)
 		b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 		b:SetScript("OnClick", function()
 			RaiseBag()
-			view = def.key
+			-- All stays on for the next opening, till another is picked.
+			DB().bagAllInOne = def.key == "all" or nil
+			if def.key ~= "all" then view = def.key end
 			local ok, err = pcall(ShowView)
 			if not ok then Report("BankView tab", err) end
 		end)
 		b:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+			GameTooltip:SetOwner(self, holder.right and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
 			GameTooltip:SetText(def.label)
 			if def.key == "bank" then
 				local s = DB().bankSaved
@@ -1389,57 +1567,21 @@ local function MakeTabs()
 				local gb = SavedGuild()
 				GameTooltip:AddLine(not GuildKey() and "Not in a guild." or gb and When(gb.at) or "Visit the guild bank once.",
 					0.7, 0.7, 0.7)
+			elseif def.key == "all" then
+				GameTooltip:AddLine("Bag, bank and guild bank together, in sections, priciest first.", 1, 1, 1, true)
 			end
 			GameTooltip:Show()
 		end)
 		b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		tabButtons[#tabButtons + 1] = b
 	end
-	-- All in one, on every tab.
-	allBox = CreateFrame("CheckButton", nil, holder, "UICheckButtonTemplate")
-	allBox:SetSize(28, 28)
-	allBox:SetPoint("TOP", holder, "TOPRIGHT", -18, -(#TABS * 40) - 2)
-	local label = allBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	label:SetPoint("TOP", allBox, "BOTTOM", 0, 2)
-	label:SetText("All")
-	allBox:SetScript("OnClick", function(self)
-		DB().bagAllInOne = self:GetChecked() and true or nil
-		local ok, err = pcall(ShowView)
-		if not ok then Report("BankView all", err) end
-	end)
-	allBox:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-		GameTooltip:SetText("All in one")
-		GameTooltip:AddLine("Bag, bank and guild bank together, in sections, priciest first.", 1, 1, 1, true)
-		GameTooltip:Show()
-	end)
-	allBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	-- Compact, for the bag (user, 2026-12-08): the sections packed with no
-	-- gaps, a border round each.
-	compactBox = CreateFrame("CheckButton", nil, holder, "UICheckButtonTemplate")
-	compactBox:SetSize(28, 28)
-	compactBox:SetPoint("TOP", allBox, "BOTTOM", 0, -12)
-	local compactText = compactBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	compactText:SetPoint("TOP", compactBox, "BOTTOM", 0, 2)
-	compactText:SetText("Comp")
-	compactBox:SetScript("OnClick", function(self)
-		DB().bagCompact = self:GetChecked() and true or false
-		if ns.bagRelayout then ns.bagRelayout() end
-	end)
-	compactBox:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-		GameTooltip:SetText("Compact")
-		GameTooltip:AddLine("Sections one right after another, row after row, no gaps, a border of its"
-			.. " colour round each. Empty slots at the end.", 1, 1, 1, true)
-		GameTooltip:Show()
-	end)
-	compactBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
 local function Wire()
 	local cb = ContainerFrameCombinedBags
 	if not cb then return end
 	MakeTabs()
+	if StackSplitFrame then SplitOverTabs(StackSplitFrame) end
 	cb:HookScript("OnShow", function()
 		if ns.Off() then return end -- turned off (Options)
 		holder:Show()
@@ -1457,7 +1599,7 @@ local function Wire()
 	end)
 	hooksecurefunc(cb, "SetScale", function() pcall(Anchor) end)
 	cb:HookScript("OnSizeChanged", function()
-		if not ns.Off() then pcall(Redraw) end
+		if not ns.Off() then pcall(Redraw) pcall(Anchor) end
 	end)
 	if cb:IsShown() and not ns.Off() then
 		holder:Show()
