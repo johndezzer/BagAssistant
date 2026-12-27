@@ -515,7 +515,8 @@ local function AllBlocks(C, side, bagsOnly)
 		local key = Gear(it.id) and (it.link or it.id) or it.id
 		local e = byKey[key]
 		if not e then
-			e = { id = it.id, n = 0, link = it.link, icon = it.icon, q = it.q, src = {}, bag = bag, slot = slot }
+			e = { id = it.id, n = 0, link = it.link, icon = it.icon, q = it.q, src = {}, bag = bag, slot = slot,
+				locked = it.locked }
 			byKey[key] = e
 			list[#list + 1] = e
 		end
@@ -530,7 +531,8 @@ local function AllBlocks(C, side, bagsOnly)
 		for slot = 1, NumSlots(bag) do
 			local t = Item(bag, slot)
 			if t then
-				Add("bag", { id = t.itemID, n = t.stackCount or 1, link = t.hyperlink, icon = t.iconFileID, q = t.quality }, bag, slot)
+				Add("bag", { id = t.itemID, n = t.stackCount or 1, link = t.hyperlink, icon = t.iconFileID, q = t.quality,
+					locked = t.isLocked }, bag, slot)
 			end
 		end
 	end
@@ -759,12 +761,17 @@ local function Cell(i)
 	b.price = b:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
 	b.price:SetPoint("CENTER", b.strip, "CENTER", 0, 0)
 	b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-	b:RegisterForClicks("LeftButtonUp")
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	b:RegisterForDrag("LeftButton")
 	b:EnableMouseWheel(false)
 	b:SetScript("OnEnter", function(self)
 		if not self.link then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
+		-- an item in the bags: its own tooltip (a vendor's price at a vendor)
+		if not (self.bag and GameTooltip.SetBagItem and pcall(GameTooltip.SetBagItem, GameTooltip, self.bag, self.slot)) then
+			pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
+		end
+		self.hover = true
 		if self.src then
 			local parts = {}
 			for _, s in ipairs(SOURCES) do
@@ -774,10 +781,50 @@ local function Cell(i)
 		end
 		GameTooltip:Show()
 	end)
-	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	b:SetScript("OnLeave", function(self)
+		self.hover = nil
+		GameTooltip:Hide()
+		if ResetCursor then ResetCursor() end
+	end)
+	-- At a vendor the sell cursor, as over the bags: set again every frame
+	-- while the mouse is on it, since the game puts its own back as it moves
+	-- (user, 2026-12-27: no bag cursor to sell).
+	local sellCursor = (C_Container and C_Container.ShowContainerSellCursor) or ShowContainerSellCursor
+	b:SetScript("OnUpdate", function(self)
+		if not (self.hover and self.bag) then return end
+		if MerchantFrame and MerchantFrame:IsShown() and not (GetCursorInfo and GetCursorInfo()) then
+			if sellCursor then
+				pcall(sellCursor, self.bag, self.slot)
+			elseif SetCursor then
+				SetCursor("BUY_CURSOR")
+			end
+		end
+	end)
 	-- Shift-click links it in chat, Ctrl-click tries it on, as in the bags.
-	b:SetScript("OnClick", function(self)
-		if self.link and HandleModifiedItemClick then pcall(HandleModifiedItemClick, self.link) end
+	-- An item in the bags (user, 2026-12-27: "the cells can't be clicked" in
+	-- Bags in one) as in them: left click or drag picks it up or puts what
+	-- the cursor holds there, right click uses it (equips, opens, sells to a
+	-- vendor, puts in the bank). The same items in one cell: their first stack.
+	local C = C_Container or {}
+	b:SetScript("OnClick", function(self, button)
+		if IsModifiedClick and IsModifiedClick() then
+			if self.link and HandleModifiedItemClick then pcall(HandleModifiedItemClick, self.link) end
+			return
+		end
+		if not self.bag then return end
+		if button == "RightButton" then
+			if C.UseContainerItem then C.UseContainerItem(self.bag, self.slot) end
+		elseif C.PickupContainerItem then
+			C.PickupContainerItem(self.bag, self.slot)
+		end
+	end)
+	b:SetScript("OnDragStart", function(self)
+		if self.bag and C.PickupContainerItem then C.PickupContainerItem(self.bag, self.slot) end
+	end)
+	b:SetScript("OnReceiveDrag", function(self)
+		if self.bag and C.PickupContainerItem and GetCursorInfo and GetCursorInfo() then
+			C.PickupContainerItem(self.bag, self.slot)
+		end
 	end)
 	cells[i] = b
 	return b
@@ -794,6 +841,9 @@ end
 
 local function FillCell(b, it)
 	b.link, b.src = it and it.link, it and it.src
+	-- where it lies in the bags, when it does (AllBlocks: the first stack)
+	b.bag, b.slot = nil, nil
+	if it and it.src and it.src.bag and it.bag and it.slot then b.bag, b.slot = it.bag, it.slot end
 	if not it then
 		b.icon:Hide()
 		b.count:Hide()
@@ -808,6 +858,9 @@ local function FillCell(b, it)
 		icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(it.id)) or (GetItemIcon and GetItemIcon(it.id))
 	end
 	b.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+	-- locked (in a letter, a trade, on the cursor): grey, as in the bags
+	b.icon:SetDesaturated(it.locked and true or false)
+	if it.locked then b.icon:SetVertexColor(0.5, 0.5, 0.5) else b.icon:SetVertexColor(1, 1, 1) end
 	b.icon:Show()
 	if (it.n or 1) > 1 then
 		b.count:SetText(it.n)
@@ -1642,7 +1695,7 @@ local f = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED",
 	"PLAYERBANKBAGSLOTS_CHANGED", "BAG_UPDATE_DELAYED", "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED",
 	"GUILDBANKBAGSLOTS_CHANGED", "GUILDBANK_UPDATE_MONEY", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
-	"PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "GET_ITEM_INFO_RECEIVED", "BANK_TABS_CHANGED" }) do
+	"PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "GET_ITEM_INFO_RECEIVED", "BANK_TABS_CHANGED", "ITEM_LOCK_CHANGED" }) do
 	pcall(f.RegisterEvent, f, e)
 end
 
@@ -1687,6 +1740,10 @@ f:SetScript("OnEvent", function(_, event, arg)
 		elseif event == "GET_ITEM_INFO_RECEIVED" then
 			-- Prices of items the client had not loaded yet.
 			SoonRedraw()
+		elseif event == "ITEM_LOCK_CHANGED" then
+			-- An item put in a letter or a trade, or on the cursor: dimmed
+			-- in All, as in the bags.
+			if AllOn() then SoonRedraw() end
 		end
 	end)
 	if not ok then Report("BankView", err) end
