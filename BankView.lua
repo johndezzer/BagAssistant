@@ -70,6 +70,11 @@ end
 local function AllOn()
 	return DB().bagAllInOne and true or false
 end
+-- "Bags in one" (user, 2026-12-27): All in one's look, the bags alone, no
+-- bank or guild bank. bagAllInOne = "bags" for it (true: All in one).
+local function BagsOnly()
+	return DB().bagAllInOne == "bags"
+end
 
 -- ------------------------------------------------------------ the bank
 local BANK = (Enum and Enum.BagIndex and Enum.BagIndex.Bank) or BANK_CONTAINER or -1
@@ -501,7 +506,7 @@ end
 
 -- side: the sections side by side in columns of their own, top to bottom,
 -- as the bag's "Cols"; else one under another.
-local function AllBlocks(C, side)
+local function AllBlocks(C, side, bagsOnly)
 	local byKey, list = {}, {}
 	local sums = { bag = 0, bank = 0, guild = 0 }
 	local unknown = {} -- source -> true when a price there is not known yet
@@ -529,11 +534,11 @@ local function AllBlocks(C, side)
 			end
 		end
 	end
-	local s = DB().bankSaved
+	local s = not bagsOnly and DB().bankSaved
 	for _, c in ipairs(s and s.containers or {}) do
 		for _, it in pairs(c.items or {}) do Add("bank", it) end
 	end
-	local gb = SavedGuild()
+	local gb = not bagsOnly and SavedGuild()
 	for _, tab in pairs(gb and gb.tabs or {}) do
 		for _, it in pairs(tab.items or {}) do Add("guild", it) end
 	end
@@ -614,6 +619,7 @@ local TABS = {
 	{ key = "bank", icon = "Interface\\Icons\\INV_Box_02", label = "Bank" },
 	{ key = "guild", icon = "Interface\\Icons\\INV_Shirt_GuildTabard_01", label = "Guild bank" },
 	{ key = "all", icon = "Interface\\Icons\\INV_Misc_Spyglass_03", label = "All in one" },
+	{ key = "bags", icon = "Interface\\Icons\\INV_Misc_Bag_10", label = "Bags in one" },
 }
 -- One under another outside the window's left edge, from under its round
 -- portrait. As big as one slot and as far apart as the slots, the same beside
@@ -892,7 +898,7 @@ local function Scale()
 end
 
 local function ViewKey()
-	return AllOn() and "all" or view
+	return AllOn() and (BagsOnly() and "bags" or "all") or view
 end
 
 local function MakePanel()
@@ -1268,10 +1274,10 @@ Redraw = function()
 	local C = ns.bagCell and ns.bagCell.cols or math.max(4, math.floor((W - 2 * PAD + GAP) / (CELL + GAP)))
 	local blocks, why, title, sub = nil, nil, "", false
 	local allParts -- All: "Bag 4g 42s", ... laid out below
-	if key == "all" then
-		title = "All: bag, bank, guild bank"
+	if key == "all" or key == "bags" then
+		title = key == "bags" and "Bags: all in one" or "All: bag, bank, guild bank"
 		local sums, unknown
-		blocks, sums, unknown = AllBlocks(C, false)
+		blocks, sums, unknown = AllBlocks(C, false, key == "bags")
 		if #blocks == 0 then why = "Nothing here yet." end
 		-- No Total here (user, 2026-12-08): each place's sum alone.
 		allParts = {}
@@ -1552,8 +1558,8 @@ local function MakeTabs()
 		b:SetScript("OnClick", function()
 			RaiseBag()
 			-- All stays on for the next opening, till another is picked.
-			DB().bagAllInOne = def.key == "all" or nil
-			if def.key ~= "all" then view = def.key end
+			DB().bagAllInOne = def.key == "all" or (def.key == "bags" and "bags") or nil
+			if def.key ~= "all" and def.key ~= "bags" then view = def.key end
 			local ok, err = pcall(ShowView)
 			if not ok then Report("BankView tab", err) end
 		end)
@@ -1569,6 +1575,8 @@ local function MakeTabs()
 					0.7, 0.7, 0.7)
 			elseif def.key == "all" then
 				GameTooltip:AddLine("Bag, bank and guild bank together, in sections, priciest first.", 1, 1, 1, true)
+			elseif def.key == "bags" then
+				GameTooltip:AddLine("Your bags alone, as All in one: in sections, priciest first, the same items together.", 1, 1, 1, true)
 			end
 			GameTooltip:Show()
 		end)
