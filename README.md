@@ -55,8 +55,9 @@ so it works in combat too:
   then Crafting split by trade (Herbs, Cloth, Leather, Metal & Stone,
   Cooking, Elemental, Enchanting, Parts), then Recipes, Quest items and
   Scrap. Each section has its label and its colour.
-- **By price inside each section,** the most valuable stack first,
-  all stacks of one item together.
+- **By price inside each section,** the dearest for one first, all stacks
+  of one item together, the full ones before the rest. A bolt stands right
+  before its cloth, a bar before its ore.
 - **One bag.** All your bags (the reagent bag too) in one window you can
   drag anywhere. It sits under other windows, so it never covers the
   auction house or a vendor.

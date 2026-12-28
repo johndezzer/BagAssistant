@@ -1,134 +1,181 @@
--- One look for this addon's windows and tables (user, 2026-12-08: "the
--- background you gave the auction house"): the look of the auction house's
--- own lists.
---  * The rock its frame has (PortraitFrameTemplate's background), darkened
---    to the colour under its lists, measured off a screenshot: they average
---    25 23 21, the plain rock 53 48 43.
---  * On an opaque base: nameplates behind showed through the rows.
---  * The game's inset border, its textures put on the frame itself
---    (NineSliceUtil), so they stay under the frame's own text and bands.
---    Without NineSliceUtil: a grey 1 px frame instead.
--- Textures only, no backdrop: a frame given this look gets no SetBackdrop.
+-- The look of the bags and the bank view (user, 2026-12-28): as all of John
+-- Dezzer's windows (ns.Look in Options.lua): bronze and gold lines on a deep
+-- blue ground, a head with a round icon and a gold name. The bags' windows are the
+-- game's own: its metal frame and boxes are only unseen under ours, and back
+-- when the addon is turned off in the options (bagDress with on false).
 local _, ns = ...
 if ns.off then return end -- the old addon is on (Guard.lua)
 
-local ROCK = "Interface\\FrameGeneral\\UI-Background-Rock"
-local TINT = { 0.47, 0.48, 0.49 }
+ns.HEAD_H = 38 -- the head's height
+local ICON_X, MID, TEXT_X = 22, 19, 44 -- the icon's middle, the name's left
 
--- A grey 1 px frame: without NineSliceUtil.
-local function Edges(f)
-	local function Edge(a, b, w, h)
-		local t = f:CreateTexture(nil, "BORDER")
-		t:SetColorTexture(0.45, 0.45, 0.45, 0.9)
-		t:SetPoint(a)
-		t:SetPoint(b)
-		if w then t:SetWidth(w) else t:SetHeight(h) end
-	end
-	Edge("TOPLEFT", "TOPRIGHT", nil, 1)
-	Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
-	Edge("TOPLEFT", "BOTTOMLEFT", 1, nil)
-	Edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
+-- A section's colour, quiet enough for a line or, k less, a strip's ground.
+function ns.bagTone(c, k)
+	k = k or 0.45
+	local g = ns.Look.GROUND
+	return g[1] + c[1] * k, g[2] + c[2] * k, g[3] + c[3] * k
 end
 
--- rockFile: the rock as the auction house has it, when known.
-function ns.AHLook(f, rockFile)
-	local base = f:CreateTexture(nil, "BACKGROUND", nil, -8)
-	base:SetAllPoints()
-	base:SetColorTexture(0, 0, 0, 1)
-	local rock = f:CreateTexture(nil, "BACKGROUND", nil, -7)
-	rock:SetPoint("TOPLEFT", 2, -2)
-	rock:SetPoint("BOTTOMRIGHT", -2, 2)
-	rock:SetTexture(rockFile or ROCK, "REPEAT", "REPEAT")
-	rock:SetHorizTile(true)
-	rock:SetVertTile(true)
-	rock:SetVertexColor(TINT[1], TINT[2], TINT[3])
-	f.ahLookBg = rock
-	if NineSliceUtil and NineSliceUtil.ApplyLayoutByName then
-		local ok = pcall(NineSliceUtil.ApplyLayoutByName, f, "InsetFrameTemplate")
-		if ok then return end
-	end
-	Edges(f)
+-- The ground and the double frame, all on f itself: a frame of their own did
+-- not always follow f's level. Gives its textures. As little
+-- see-through as all our windows (user, 2026-12-28: as Damage's, everywhere).
+function ns.bagGround(f)
+	local made = {}
+	local on = { CreateTexture = function(_, ...)
+		local t = f:CreateTexture(...)
+		made[#made + 1] = t
+		return t
+	end }
+	local bg = on:CreateTexture(nil, "BACKGROUND", nil, -8)
+	bg:SetAllPoints(f)
+	ns.Look.Paint(bg, ns.Look.GROUND, ns.Look.GLASS)
+	ns.Look.Edge(on, 3, ns.Look.RIM)
+	ns.Look.Edge(on, 0, ns.Look.BRONZE)
+	return made
 end
 
--- A window frame as the auction house's own (user, 2026-12-08: "headers and
--- frames like Blizzard's"): the game's metal border with its title bar
--- (DefaultPanelTemplate's ButtonFrameTemplateNoPortrait layout), the plain
--- rock inside, the title centred in the bar. Content goes in an inset:
--- ns.AHInset. Built by hand: only the layout and the atlases are shared.
-ns.SHELL_L, ns.SHELL_R, ns.SHELL_T, ns.SHELL_B = 8, 4, 24, 5
-function ns.AHShell(parent, title, rockFile)
-	local f = CreateFrame("Frame", nil, parent)
-	local bg = f:CreateTexture(nil, "BACKGROUND", nil, -6)
-	bg:SetPoint("TOPLEFT", 6, -21)
-	bg:SetPoint("BOTTOMRIGHT", -2, 2)
-	bg:SetTexture(rockFile or ROCK, "REPEAT", "REPEAT")
-	bg:SetHorizTile(true)
-	bg:SetVertTile(true)
-	local streaks = f:CreateTexture(nil, "BACKGROUND", nil, -5)
-	if pcall(streaks.SetAtlas, streaks, "_UI-Frame-TopTileStreaks", true) then
-		streaks:SetPoint("TOPLEFT", 6, -21)
-		streaks:SetPoint("TOPRIGHT", -2, -21)
-		streaks:SetHorizTile(true)
-	end
-	-- Above the content, as Blizzard's: the corners' metal overlaps it.
-	local border = CreateFrame("Frame", nil, f)
-	border:SetAllPoints()
-	border:SetFrameLevel(f:GetFrameLevel() + 20)
-	f.NineSlice = border
-	local ok = NineSliceUtil and NineSliceUtil.ApplyLayoutByName
-		and pcall(NineSliceUtil.ApplyLayoutByName, border, "ButtonFrameTemplateNoPortrait")
-	if not ok then
-		bg:SetPoint("TOPLEFT", 2, -2)
-		Edges(border)
-	end
-	f.title = border:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	f.title:SetPoint("TOPLEFT", 30, -6)
-	f.title:SetPoint("TOPRIGHT", -24, -6)
-	f.title:SetWordWrap(false)
-	f.title:SetText(title or "")
-	return f
+-- The bank view's head, where the bags' own is.
+function ns.bagHead(f)
+	f.icon = ns.Look.Icon(f, nil)
+	f.icon:SetPoint("CENTER", f, "TOPLEFT", ICON_X, -MID)
+	f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+	f.title:SetPoint("LEFT", f, "TOPLEFT", TEXT_X, -MID)
+	f.close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	f.close:SetSize(24, 24)
+	f.close:SetPoint("CENTER", f, "TOPRIGHT", -MID, -MID)
+	ns.Look.Close(f.close)
 end
 
--- Frame f inside shell, where the game puts its lists.
-function ns.AHInset(f, shell, rockFile)
-	f:SetPoint("TOPLEFT", shell, "TOPLEFT", ns.SHELL_L, -ns.SHELL_T)
-	f:SetPoint("BOTTOMRIGHT", shell, "BOTTOMRIGHT", -ns.SHELL_R, ns.SHELL_B)
-	ns.AHLook(f, rockFile)
+-- The game's places and sizes, put back when turned off.
+local was = {}
+local function Keep(r)
+	if was[r] then return end
+	local t = { w = r:GetWidth(), h = r:GetHeight() }
+	for i = 1, r:GetNumPoints() do t[i] = { r:GetPoint(i) } end
+	was[r] = t
+end
+local function Back(r)
+	local t = r and was[r]
+	if not t then return end
+	was[r] = nil
+	r:ClearAllPoints()
+	for _, p in ipairs(t) do r:SetPoint(unpack(p)) end
+	return t
 end
 
--- The quest windows (user, 2026-12-08, a try: "background and window bar as
--- Blizzard's, colour and picture"), taken from the game's own files, not
--- measured: the quest log's background picture (QuestMapFrame.xml,
--- QuestScrollFrame's "QuestLog-main-background"), and the metal window
--- frame with its title bar (ButtonFrameTemplateNoPortrait, as on the
--- auction house panels), both on the frame itself. The title bar is the
--- top ns.QUEST_BAR pixels: the window's title and buttons go there.
--- Without the picture: the darkened rock; without NineSliceUtil: grey edges.
-ns.QUEST_BAR = 21
-local QUEST_BG = "QuestLog-main-background"
--- The quest log's background picture on a texture; without the atlas, the
--- tinted rock. Also the bags' background (BagValue).
-function ns.QuestBgTexture(bg)
-	local has = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(QUEST_BG)
-	if not (has and pcall(bg.SetAtlas, bg, QUEST_BG, false)) then
-		bg:SetTexture(ROCK, "REPEAT", "REPEAT")
-		bg:SetHorizTile(true)
-		bg:SetVertTile(true)
-		bg:SetVertexColor(TINT[1], TINT[2], TINT[3])
+local function Clear(r, on)
+	if r then r:SetAlpha(on and 0 or 1) end
+end
+
+-- The search: a dark box with a thin frame in place of the game's.
+local function Search(on)
+	local sb = BagItemSearchBox
+	if not sb then return end
+	for _, key in ipairs({ "Left", "Middle", "Right" }) do Clear(sb[key], on) end
+	if on and not sb.jdBox then
+		-- From 5 left of it, as the game's. The frame's colour, the dark over it.
+		sb.jdBox = {}
+		for i, c in ipairs({ ns.Look.MID, ns.Look.WELL }) do
+			local t = sb:CreateTexture(nil, "BACKGROUND", nil, i - 9)
+			t:SetPoint("TOPLEFT", i - 6, 1 - i)
+			t:SetPoint("BOTTOMRIGHT", 1 - i, i - 1)
+			t:SetColorTexture(c[1], c[2], c[3], 1)
+			sb.jdBox[i] = t
+		end
+	end
+	for _, t in ipairs(sb.jdBox or {}) do t:SetShown(on) end
+end
+
+local function Dress(f)
+	local Look = ns.Look
+	local d = f.jdDress
+	if not d then
+		d = { parts = ns.bagGround(f) }
+		if f.MoneyFrame then
+			local line = f:CreateTexture(nil, "ARTWORK")
+			line:SetHeight(1)
+			line:SetPoint("BOTTOMLEFT", f.MoneyFrame, "TOPLEFT", 0, 2)
+			line:SetPoint("BOTTOMRIGHT", f.MoneyFrame, "TOPRIGHT", 0, 2)
+			line:SetColorTexture(unpack(Look.DIM))
+			d.parts[#d.parts + 1] = line
+		end
+		f.jdDress = d
+	end
+	local pc = f.PortraitContainer
+	local pic = pc and pc.portrait
+	if pic then
+		-- The game's mask is 4 smaller than the picture, 2 from its left and
+		-- right and at its top.
+		Keep(pic)
+		pic:SetSize(26, 26)
+		pic:ClearAllPoints()
+		pic:SetPoint("TOPLEFT", f, "TOPLEFT", ICON_X - 13, 11 - MID)
+		if not d.ring then
+			d.ring = pc:CreateTexture(nil, "OVERLAY", nil, 7)
+			d.ring:SetSize(52, 52)
+			d.ring:SetPoint("TOPLEFT", f, "TOPLEFT", ICON_X - 16, 16 - MID)
+			d.ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+			d.parts[#d.parts + 1] = d.ring
+		end
+	end
+	if f.PortraitButton then
+		Keep(f.PortraitButton)
+		f.PortraitButton:SetSize(40, 32)
+	end
+	if f.CloseButton then
+		Keep(f.CloseButton)
+		f.CloseButton:SetSize(24, 24)
+		f.CloseButton:ClearAllPoints()
+		f.CloseButton:SetPoint("CENTER", f, "TOPRIGHT", -MID, -MID)
+		if d.Close then d.Close(true) else d.Close = Look.Close(f.CloseButton) end
+	end
+	local text = f.TitleContainer and f.TitleContainer.TitleText
+	if text then
+		Keep(text)
+		d.font, d.justify, d.color = text:GetFontObject(), text:GetJustifyH(), { text:GetTextColor() }
+		d.face = { text:GetFont() }
+		-- A single bag is too narrow for the big name.
+		if f == ContainerFrameCombinedBags then text:SetFontObject("GameFontNormalLarge") end
+		Look.Font(text)
+		text:SetTextColor(unpack(Look.GOLD))
+		text:SetJustifyH("LEFT")
+		text:ClearAllPoints()
+		text:SetPoint("LEFT", f, "TOPLEFT", TEXT_X, -MID)
+		text:SetPoint("RIGHT", f, "TOPRIGHT", -34, -MID)
+	end
+	for _, t in ipairs(d.parts) do t:Show() end
+end
+
+local function Undress(f)
+	local d = f.jdDress
+	for _, t in ipairs(d.parts) do t:Hide() end
+	if d.Close then d.Close(false) end
+	for _, r in ipairs({ f.PortraitContainer and f.PortraitContainer.portrait or false, f.PortraitButton or false,
+		f.CloseButton or false }) do
+		local t = Back(r)
+		if t then r:SetSize(t.w, t.h) end
+	end
+	local text = f.TitleContainer and f.TitleContainer.TitleText
+	if Back(text) then
+		if d.font then text:SetFontObject(d.font) end
+		-- the letters too, should the same font object change nothing
+		if d.face[1] and text:GetFont() ~= d.face[1] then text:SetFont(unpack(d.face)) end
+		text:SetTextColor(unpack(d.color))
+		text:SetJustifyH(d.justify)
 	end
 end
 
-function ns.QuestLook(f)
-	local base = f:CreateTexture(nil, "BACKGROUND", nil, -8)
-	base:SetPoint("TOPLEFT", 4, -ns.QUEST_BAR)
-	base:SetPoint("BOTTOMRIGHT", -2, 2)
-	base:SetColorTexture(0, 0, 0, 1)
-	local bg = f:CreateTexture(nil, "BACKGROUND", nil, -7)
-	bg:SetPoint("TOPLEFT", 6, -ns.QUEST_BAR)
-	bg:SetPoint("BOTTOMRIGHT", -2, 2)
-	ns.QuestBgTexture(bg)
-	f.questLookBg = bg
-	local ok = NineSliceUtil and NineSliceUtil.ApplyLayoutByName
-		and pcall(NineSliceUtil.ApplyLayoutByName, f, "ButtonFrameTemplateNoPortrait")
-	if not ok then Edges(f) end
+-- A bag's window f in our look, or (on false) in the game's again.
+function ns.bagDress(f, on)
+	on = on and true or false
+	local dressed = f.jdDressed or false
+	if not on and not dressed then return end
+	Clear(f.Bg, on)
+	Clear(f.NineSlice, on)
+	Clear(f.MoneyFrame and f.MoneyFrame.Border, on)
+	Clear(BackpackTokenFrame and BackpackTokenFrame.Border, on)
+	Search(on)
+	if on == dressed then return end
+	f.jdDressed = on
+	if on then Dress(f) else Undress(f) end
 end

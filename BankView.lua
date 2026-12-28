@@ -18,7 +18,7 @@ local Container = C_Container or {}
 -- VGAP -1: rows with no margin, as in the bags (user, 2026-12-08): the
 -- price strip right under its item, the next row right under the strip.
 local CELL, GAP, VGAP = 37, 5, -1
-local PAD, TOP, SUBTABS, FOOT, HEAD = 10, 30, 34, 22, 14
+local PAD, TOP, SUBTABS, FOOT, HEAD = 10, ns.HEAD_H, 34, 22, 14
 -- How much bigger than the game's a slot is (BagValue: SLOT_SCALE); CELL and
 -- GAP are with it.
 local BIG = 1
@@ -552,7 +552,7 @@ local function AllBlocks(C, side, bagsOnly)
 		end
 		if g == 0 then g = 2 end -- the hearthstone: with Use
 		e.g = g
-		e.v = Value(e)
+		e.v = (Value(e) or 0) / math.max(1, e.n or 1)   -- for one, as in the bag (SortItems)
 	end
 	-- Items put first in their section by hand (BagValue Pinned).
 	for _, e in ipairs(list) do
@@ -560,11 +560,21 @@ local function AllBlocks(C, side, bagsOnly)
 		if ns.bagPinned then _, at = ns.bagPinned(e.link) end
 		e.pin = at or 1000
 	end
+	-- A bolt right before its cloth and so on, the dearest pair first (BagValue bagPair).
+	local top = {}
+	for _, e in ipairs(list) do
+		e.pair, e.place = ns.bagPair(e.id)
+		local k = e.g .. ":" .. e.pair
+		if not top[k] or e.v > top[k] then top[k] = e.v end
+	end
+	for _, e in ipairs(list) do e.top = top[e.g .. ":" .. e.pair] end
 	table.sort(list, function(a, b)
 		if a.g ~= b.g then return a.g < b.g end
 		if a.pin ~= b.pin then return a.pin < b.pin end
+		if a.top ~= b.top then return a.top > b.top end
+		if a.pair ~= b.pair then return a.pair < b.pair end
+		if a.id ~= b.id then return a.place < b.place end
 		if a.v ~= b.v then return a.v > b.v end
-		if a.id ~= b.id then return a.id < b.id end
 		return (a.link or "") < (b.link or "")
 	end)
 	local blocks = {}
@@ -607,7 +617,11 @@ local function AllBlocks(C, side, bagsOnly)
 			b.cols, b.rows, b.col0 = math.ceil(n / R), math.min(n, R), col
 			col = col + b.cols
 		else
-			b.cols, b.rows = math.min(n, C), math.ceil(n / C)
+			b.cols, b.rows = C, math.ceil(n / C)
+			-- Empty cells to the end of its last row (user, 2026-12-28).
+			for k = n, b.rows * C - 1 do
+				b.cells[k + 1] = { c = k % C, r = b.rows - 1 }
+			end
 		end
 	end
 	blocks.side = R and true or nil
@@ -618,10 +632,10 @@ end
 -- ------------------------------------------------------------ the panel
 local TABS = {
 	{ key = "bag", icon = "Interface\\Icons\\INV_Misc_Bag_08", label = "Bag" },
+	{ key = "bags", icon = "Interface\\Icons\\INV_Misc_Bag_10", label = "Bags in one" },
 	{ key = "bank", icon = "Interface\\Icons\\INV_Box_02", label = "Bank" },
 	{ key = "guild", icon = "Interface\\Icons\\INV_Shirt_GuildTabard_01", label = "Guild bank" },
 	{ key = "all", icon = "Interface\\Icons\\INV_Misc_Spyglass_03", label = "All in one" },
-	{ key = "bags", icon = "Interface\\Icons\\INV_Misc_Bag_10", label = "Bags in one" },
 }
 -- One under another outside the window's left edge, from under its round
 -- portrait. As big as one slot and as far apart as the slots, the same beside
@@ -670,7 +684,13 @@ local function Edges(f, size, layer)
 end
 
 local function Paint(edges, r, g, b, a)
-	for _, e in ipairs(edges) do e:SetColorTexture(r, g, b, a) end
+	for _, e in ipairs(edges) do e:SetColorTexture(r, g, b, a or 1) end
+end
+
+-- An icon's frame, bright round the chosen one.
+local function Frame(b, on)
+	local c = on and ns.Look.GOLD or ns.Look.MID
+	Paint(b.edges, c[1], c[2], c[3], 1)
 end
 
 local cells, subtabs, heads = {}, {}, {}
@@ -704,18 +724,51 @@ local function CopyTexture(t, from)
 	return true
 end
 
-local function EmptySlot(t, like)
-	if like then
-		if CopyTexture(t, like.ItemSlotBackground) then return end
-		if like.emptyBackgroundTexture then
-			t:SetTexture(like.emptyBackgroundTexture)
-			return
-		end
+-- The bag's own empty slot in every window (user, 2026-12-28: one look, no
+-- two kinds): the game's slot picture and, in the one combined bag, the
+-- picture of the bag the slot is in over it, grey and faint. Here the bag of
+-- the first empty slot, the same on every cell. Read once a Redraw.
+local empty = {}
+local function EmptyLook()
+	local like = BagButton()
+	local ok, art, atlas
+	if like and GetItemButtonBackgroundTexture then ok, art, atlas = pcall(GetItemButtonBackgroundTexture, like) end
+	if not (ok and art) then art, atlas = "bags-item-slot64", true end
+	if atlas and not (C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(art)) then
+		art, atlas = nil, nil
 	end
-	local atlas = like and like.emptyBackgroundAtlas or "bags-item-slot64"
-	if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) and pcall(t.SetAtlas, t, atlas) then return end
-	t:SetTexture("Interface\\Buttons\\UI-Slot-Background")
-	t:SetTexCoord(0, 0.640625, 0, 0.640625)
+	empty.art, empty.atlas, empty.bag = art, atlas, nil
+	if not (EMPTY_BAG_SLOT_EFFECT_COLOR and like and like.ShouldUseBagIconForEmptySlot) then return end
+	local fine, uses = pcall(like.ShouldUseBagIconForEmptySlot, like)
+	if not (fine and uses) then return end
+	local bag = ns.bagFreeBag or 0
+	if bag > 0 and Container.ContainerIDToInventoryID then
+		local got, tex = pcall(function() return GetInventoryItemTexture("player", Container.ContainerIDToInventoryID(bag)) end)
+		empty.bag = got and tex or nil
+	end
+	empty.bag = empty.bag or "Interface\\Icons\\ui-hud-actionbar-bag" -- the backpack's, as the game's
+end
+
+local function PaintEmpty(b)
+	b.icon:SetTexCoord(0, 1, 0, 1)
+	if empty.atlas then
+		b.icon:SetAtlas(empty.art, false, nil, true)
+	elseif empty.art then
+		b.icon:SetTexture(empty.art)
+	else
+		b.icon:SetTexture("Interface\\Buttons\\UI-Slot-Background")
+		b.icon:SetTexCoord(0, 0.640625, 0, 0.640625)
+	end
+	b.icon:SetDesaturated(false)
+	b.icon:SetVertexColor(1, 1, 1)
+	b.icon:Show()
+	if empty.bag then
+		b.bagIcon:SetTexture(empty.bag)
+		b.bagIcon:SetVertexColor(EMPTY_BAG_SLOT_EFFECT_COLOR:GetRGBA())
+		b.bagIcon:SetDesaturated(true)
+	end
+	b.bagIcon:SetShown(empty.bag ~= nil)
+	b:SetAlpha(ns.bagFreeAlpha or 1)
 end
 
 -- The frame in the quality's colour: by the game's own function, as in the bag.
@@ -734,14 +787,28 @@ end
 local function Cell(i)
 	if cells[i] then return cells[i] end
 	local b = CreateFrame("Button", nil, panel.content)
-	-- The empty slot, the icon and the quality's frame as on the bag's own
-	-- buttons (user, 2026-12-25: "the same texture").
+	-- The icon (or the empty slot), the slot's grey frame and the quality's as
+	-- on the bag's own buttons (user, 2026-12-25: "the same texture"): the
+	-- game's ItemButton, its corners rounded by the same mask.
 	local like = BagButton()
-	b.slot = b:CreateTexture(nil, "BACKGROUND")
-	b.slot:SetAllPoints()
-	EmptySlot(b.slot, like)
-	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon = b:CreateTexture(nil, "BORDER")
 	b.icon:SetAllPoints()
+	b.rim = b:CreateTexture(nil, "ARTWORK", nil, 0)
+	b.rim:SetSize(64, 64)
+	b.rim:SetPoint("CENTER", 0, -1)
+	if not (like and CopyTexture(b.rim, like.NormalTexture)) then
+		b.rim:SetTexture("Interface\\Buttons\\UI-Quickslot2")
+	end
+	b.bagIcon = b:CreateTexture(nil, "ARTWORK", nil, 1)
+	b.bagIcon:SetAllPoints()
+	b.bagIcon:Hide()
+	if like and like.Mask and b.CreateMaskTexture then
+		local mask = b:CreateMaskTexture(nil, "BORDER")
+		mask:SetTexture("Interface\\Common\\common-iconmask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		mask:SetAllPoints()
+		b.icon:AddMaskTexture(mask)
+		b.rim:AddMaskTexture(mask)
+	end
 	b.IconBorder = b:CreateTexture(nil, "OVERLAY")
 	b.IconBorder:SetAllPoints()
 	if not (like and CopyTexture(b.IconBorder, like.IconBorder)) then
@@ -767,12 +834,13 @@ local function Cell(i)
 	b:SetScript("OnEnter", function(self)
 		if not self.link then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		self.counted = nil   -- the counts are in its table (BagValue.lua)
 		-- an item in the bags: its own tooltip (a vendor's price at a vendor)
 		if not (self.bag and GameTooltip.SetBagItem and pcall(GameTooltip.SetBagItem, GameTooltip, self.bag, self.slot)) then
 			pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
 		end
 		self.hover = true
-		if self.src then
+		if self.src and not self.counted then
 			local parts = {}
 			for _, s in ipairs(SOURCES) do
 				if self.src[s] then parts[#parts + 1] = SOURCE_NAME[s] .. ": " .. self.src[s] end
@@ -845,7 +913,7 @@ local function FillCell(b, it)
 	b.bag, b.slot = nil, nil
 	if it and it.src and it.src.bag and it.bag and it.slot then b.bag, b.slot = it.bag, it.slot end
 	if not it then
-		b.icon:Hide()
+		PaintEmpty(b)
 		b.count:Hide()
 		b.where:Hide()
 		b.strip:Hide()
@@ -857,7 +925,10 @@ local function FillCell(b, it)
 	if not icon and it.id then
 		icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(it.id)) or (GetItemIcon and GetItemIcon(it.id))
 	end
+	b:SetAlpha(1)
+	b.bagIcon:Hide()
 	b.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+	b.icon:SetTexCoord(0, 1, 0, 1) -- the empty slot's atlas had its own
 	-- locked (in a letter, a trade, on the cursor): grey, as in the bags
 	b.icon:SetDesaturated(it.locked and true or false)
 	if it.locked then b.icon:SetVertexColor(0.5, 0.5, 0.5) else b.icon:SetVertexColor(1, 1, 1) end
@@ -919,14 +990,14 @@ local function SubTab(i)
 	b:SetSize(28, 28)
 	b.bg = b:CreateTexture(nil, "BACKGROUND")
 	b.bg:SetAllPoints()
-	b.bg:SetColorTexture(0, 0, 0, 0.8)
+	b.bg:SetColorTexture(unpack(ns.Look.WELL))
 	b.icon = b:CreateTexture(nil, "ARTWORK")
 	b.icon:SetPoint("TOPLEFT", 2, -2)
 	b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
 	b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 	b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	b.text:SetPoint("CENTER")
-	b.edges = Edges(b, 2)
+	b.edges = Edges(b, 1)
 	b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 	b:SetScript("OnClick", function(self)
 		sel.guild = self.index
@@ -958,24 +1029,8 @@ local function MakePanel()
 	local cb = ContainerFrameCombinedBags
 	-- Named so other addons can tell its slots are bag slots (Recipe
 	-- Assistant: its tables without Alt in bags, user 2026-12-14).
-	panel = CreateFrame("Frame", "BagAssistantBankView", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	-- Solid, so nothing behind shows through (user, 2026-12-07).
-	local solid = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
-	solid:SetPoint("TOPLEFT", 4, -4)
-	solid:SetPoint("BOTTOMRIGHT", -4, 4)
-	solid:SetColorTexture(0.06, 0.06, 0.06, 1)
-	-- The quest log's background picture, as in the bags (user, 2026-12-08).
-	local pic = panel:CreateTexture(nil, "BACKGROUND", nil, -7)
-	pic:SetAllPoints(solid)
-	if ns.QuestBgTexture then ns.QuestBgTexture(pic) else pic:Hide() end
-	if panel.SetBackdrop then
-		panel:SetBackdrop({
-			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			edgeSize = 16,
-			insets = { left = 4, right = 4, top = 4, bottom = 4 },
-		})
-		panel:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
-	end
+	panel = CreateFrame("Frame", "BagAssistantBankView", UIParent)
+	ns.bagGround(panel)
 	panel:EnableMouse(true)
 	panel:Hide()
 	-- The view only as tall as its rows (user, 2026-12-07: the totals sat at
@@ -990,12 +1045,10 @@ local function MakePanel()
 	panel.blocker:SetScript("OnMouseDown", RaiseBag)
 	panel:SetScript("OnShow", function() panel.blocker:Show() end)
 	panel:SetScript("OnHide", function() panel.blocker:Hide() end)
-	panel.title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	panel.title:SetPoint("TOPLEFT", PAD, -10)
+	ns.bagHead(panel)
 	panel.when = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	panel.when:SetPoint("LEFT", panel.title, "RIGHT", 8, 0)
-	panel.close = CreateFrame("Button", nil, panel, "UIPanelCloseButton")
-	panel.close:SetPoint("TOPRIGHT", 0, 0)
+	panel.when:SetTextColor(unpack(ns.Look.GREY))
 	panel.close:SetScript("OnClick", function()
 		if CloseAllBags then CloseAllBags() end
 	end)
@@ -1005,7 +1058,7 @@ local function MakePanel()
 	local grip = CreateFrame("Frame", nil, panel)
 	panel.grip = grip
 	grip:SetPoint("TOPLEFT", 4, -4)
-	grip:SetPoint("BOTTOMRIGHT", panel, "TOPRIGHT", -32, -28)
+	grip:SetPoint("BOTTOMRIGHT", panel, "TOPRIGHT", -34, -TOP + 2)
 	grip:EnableMouse(true)
 	grip:RegisterForDrag("LeftButton")
 	grip:SetScript("OnMouseDown", RaiseBag)
@@ -1041,7 +1094,7 @@ local function MakePanel()
 	panel.content = CreateFrame("Frame", nil, panel.clip)
 	panel.content:SetSize(1, 1)
 	panel.bar = panel:CreateTexture(nil, "OVERLAY")
-	panel.bar:SetColorTexture(1, 0.82, 0, 0.6)
+	panel.bar:SetColorTexture(unpack(ns.Look.BRONZE))
 	panel.bar:SetWidth(3)
 	panel.clip:SetScript("OnMouseWheel", function(_, delta)
 		local key = ViewKey()
@@ -1054,7 +1107,7 @@ end
 local function UpdateTabs()
 	for _, b in ipairs(tabButtons) do
 		local on = b.key == ViewKey()
-		if on then Paint(b.edges, 1, 0.82, 0, 1) else Paint(b.edges, 0.35, 0.35, 0.35, 1) end
+		Frame(b, on)
 		local has = true
 		if b.key == "bank" then
 			has = DB().bankSaved ~= nil
@@ -1226,7 +1279,7 @@ local function Render(blocks, W)
 			head:ClearAllPoints()
 			head:SetPoint("TOPLEFT", panel.content, "TOPLEFT", bx, 0)
 			head:SetSize(w, HEAD)
-			head.bg:SetColorTexture(c[1] * 0.45, c[2] * 0.45, c[3] * 0.45, 0.9)
+			head.bg:SetColorTexture(ns.bagTone(c, 0.2))
 			head.fs:SetTextColor(math.min(1, c[1] * 0.5 + 0.6), math.min(1, c[2] * 0.5 + 0.6), math.min(1, c[3] * 0.5 + 0.6))
 			head.fs:SetWidth(w - 4)
 			head.fs:SetText(b.label)
@@ -1243,7 +1296,7 @@ local function Render(blocks, W)
 			box:SetPoint("TOPLEFT", panel.content, "TOPLEFT", bx - 2, 1)
 			box:SetSize(w + 4, HEAD + 3 + b.rows * dy - VGAP + 2)
 			box.bg:Hide() -- frame only, as in the bags (user, 2026-12-08)
-			Paint(box.edges, c[1], c[2], c[3], 0.9)
+			Paint(box.edges, ns.bagTone(c))
 			box:Show()
 		end
 		return W, HEAD + 3 + deepest * dy - VGAP + 2, x0
@@ -1264,7 +1317,7 @@ local function Render(blocks, W)
 			head:SetPoint("TOPLEFT", panel.content, "TOPLEFT", x0, -y)
 			head:SetSize(gridW, HEAD)
 			head.fs:SetWidth(gridW - 8)
-			head.bg:SetColorTexture(c[1] * 0.45, c[2] * 0.45, c[3] * 0.45, 0.9)
+			head.bg:SetColorTexture(ns.bagTone(c, 0.2))
 			head.fs:SetTextColor(math.min(1, c[1] * 0.5 + 0.6), math.min(1, c[2] * 0.5 + 0.6), math.min(1, c[3] * 0.5 + 0.6))
 			head.fs:SetText(b.label)
 			head:Show()
@@ -1284,7 +1337,7 @@ local function Render(blocks, W)
 			box:SetPoint("TOPLEFT", panel.content, "TOPLEFT", x0 - 2, -top + 1)
 			box:SetSize(gridW + 4, y - top - VGAP + 3)
 			box.bg:Hide() -- frame only, as in the bags (user, 2026-12-08)
-			Paint(box.edges, c[1], c[2], c[3], 0.9)
+			Paint(box.edges, ns.bagTone(c))
 			box:Show()
 		end
 		-- No margin between sections (user, 2026-12-08): the next one's
@@ -1314,6 +1367,7 @@ Redraw = function()
 	panel.msg:Hide()
 	panel.when:SetText("")
 	Sizes()
+	EmptyLook()
 	-- The sums in the font of the bag's own money line (user, 2026-12-07).
 	local font, size, flags
 	if ns.bagMoneyFont then font, size, flags = ns.bagMoneyFont() end
@@ -1336,8 +1390,14 @@ Redraw = function()
 		allParts = {}
 		for _, s in ipairs(SOURCES) do
 			if sums[s] > 0 then
-				allParts[#allParts + 1] = "|cff999999" .. SOURCE_NAME[s] .. "|r " .. Money(sums[s], unknown[s])
+				allParts[#allParts + 1] = "|cffa89c87" .. SOURCE_NAME[s] .. "|r " .. Money(sums[s], unknown[s])
 			end
+		end
+		-- Bags in one: your money on the right, as in the bag (user, 2026-12-28).
+		if key == "bags" then
+			panel.total:SetText(allParts[1] or "")
+			panel.gold:SetText(Money(GetMoney()))
+			allParts = nil
 		end
 	elseif key == "bank" then
 		title = "Bank"
@@ -1386,7 +1446,7 @@ Redraw = function()
 					b.text:SetText(i)
 					b.text:Show()
 				end
-				if i == k then Paint(b.edges, 1, 0.82, 0, 1) else Paint(b.edges, 0.35, 0.35, 0.35, 1) end
+				Frame(b, i == k)
 				b:Show()
 			end
 			sub = true
@@ -1400,7 +1460,12 @@ Redraw = function()
 			if gb.money then panel.gold:SetText("Gold: " .. Money(gb.money)) end
 		end
 	end
+	panel.title:SetFontObject("GameFontNormalLarge")
+	ns.Look.Font(panel.title)
 	panel.title:SetText(title)
+	for _, t in ipairs(TABS) do
+		if t.key == key then panel.icon:SetTexture(t.icon) end
+	end
 	local top = TOP + (sub and SUBTABS or 4)
 	local contentW, contentH = W, 60
 	if blocks and #blocks > 0 then
@@ -1411,6 +1476,12 @@ Redraw = function()
 		panel.msg:Show()
 	end
 	W = contentW
+	-- A guild's long name and the date too wide for the head: a smaller name.
+	if panel.title:GetStringWidth() + 8 + panel.when:GetStringWidth() > W - 44 - 34 then
+		panel.title:SetFontObject("GameFontNormal")
+		ns.Look.Font(panel.title)
+	end
+	panel.title:SetTextColor(unpack(ns.Look.GOLD))
 	-- The bottom: a line under the rows, room above and below the text
 	-- (user, 2026-12-08: it all stuck together).
 	local lineH = math.max(panel.total:GetStringHeight() or 0, (size or 10) + 2)
@@ -1464,7 +1535,7 @@ Redraw = function()
 	local foot = hasFoot and BOTTOM + extra + lineH + 2 * SPACE + 4 or BOTTOM
 	if not panel.sep then
 		panel.sep = panel:CreateTexture(nil, "ARTWORK")
-		panel.sep:SetColorTexture(0.6, 0.6, 0.6, 0.5)
+		panel.sep:SetColorTexture(unpack(ns.Look.DIM))
 		panel.sep:SetHeight(1)
 	end
 	panel.sep:ClearAllPoints()
@@ -1600,7 +1671,7 @@ local function MakeTabs()
 		b:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -(i - 1) * (ICON + ICON_GAP))
 		b.bg = b:CreateTexture(nil, "BACKGROUND")
 		b.bg:SetAllPoints()
-		b.bg:SetColorTexture(0, 0, 0, 0.85)
+		b.bg:SetColorTexture(unpack(ns.Look.WELL))
 		b.icon = b:CreateTexture(nil, "ARTWORK")
 		b.icon:SetPoint("TOPLEFT", 1, -1)
 		b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -1629,7 +1700,7 @@ local function MakeTabs()
 			elseif def.key == "all" then
 				GameTooltip:AddLine("Bag, bank and guild bank together, in sections, priciest first.", 1, 1, 1, true)
 			elseif def.key == "bags" then
-				GameTooltip:AddLine("Your bags alone, as All in one: in sections, priciest first, the same items together.", 1, 1, 1, true)
+				GameTooltip:AddLine("Everything in your bags, no tabs.", 1, 1, 1, true)
 			end
 			GameTooltip:Show()
 		end)
@@ -1694,7 +1765,7 @@ end
 local f = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED",
 	"PLAYERBANKBAGSLOTS_CHANGED", "BAG_UPDATE_DELAYED", "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED",
-	"GUILDBANKBAGSLOTS_CHANGED", "GUILDBANK_UPDATE_MONEY", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+	"GUILDBANKBAGSLOTS_CHANGED", "GUILDBANK_UPDATE_MONEY", "PLAYER_MONEY", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
 	"PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "GET_ITEM_INFO_RECEIVED", "BANK_TABS_CHANGED", "ITEM_LOCK_CHANGED" }) do
 	pcall(f.RegisterEvent, f, e)
 end
@@ -1737,6 +1808,8 @@ f:SetScript("OnEvent", function(_, event, arg)
 				SaveGuildMoney(gb)
 				SoonRedraw()
 			end
+		elseif event == "PLAYER_MONEY" then
+			if AllOn() and BagsOnly() then SoonRedraw() end
 		elseif event == "GET_ITEM_INFO_RECEIVED" then
 			-- Prices of items the client had not loaded yet.
 			SoonRedraw()

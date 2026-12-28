@@ -3,7 +3,7 @@
 --    strip at its bottom, and the bag's bottom line the sum of all. (First
 --    only while Alt was held; always on since the user asked.) By the
 --    auction since 2026-12-13, the vendor's price when it has none (Value).
---  * The items sort themselves, the most valuable stack first, the cheapest last,
+--  * The items sort themselves, the dearest for one first, the cheapest last,
 --    when the bags open or loot arrives. One move at a time, waiting for the game
 --    to unlock each slot; stops in combat or if you pick something up.
 -- Only PickupContainerItem: nothing protected.
@@ -616,7 +616,7 @@ function ns.bagFitScrap()
 		room = room and room - money:GetLeft() - 8 - 10
 	end
 	for drop = 0, 2 do
-		scrapText:SetText("|cffffd200Scrap:|r " .. Coins(junk, drop))
+		scrapText:SetText("|cffffcc63Scrap:|r " .. Coins(junk, drop))
 		if not room or (scrapText:GetStringWidth() or 0) <= room then return end
 	end
 end
@@ -849,7 +849,26 @@ local function Key(t)
 	return t and ((t.hyperlink or tostring(t.itemID)) .. "#" .. (t.stackCount or 1)) or ""
 end
 
--- top: the item's dearest stack in the section (SortItems).
+-- What is made of one material goes right before it: the bolt, then its cloth;
+-- bar and ore, cured hide and hide too (user, 2026-12-28). Leathers are not
+-- here: each is made of the one before, all would be one heap.
+do -- the file is at Lua's 200 locals
+	local MADE = {
+		[2996] = 2589, [2997] = 2592, [4305] = 4306, [4339] = 4338, [14048] = 14047, -- bolts: linen, wool, silk, mageweave, rune
+		[14342] = 14256, -- mooncloth: felcloth
+		[2840] = 2770, [3576] = 2771, [2842] = 2775, [3575] = 2772, [3577] = 2776, -- bars: copper, tin, silver, iron, gold
+		[3860] = 3858, [6037] = 7911, [12359] = 10620, [11371] = 11370, -- mithril, truesilver, thorium, dark iron
+		[4231] = 783, [4233] = 4232, [4236] = 4235, [8172] = 8169, [15407] = 8171, -- cured hides: light to rugged
+	}
+	-- The pair an item is of (its material's id) and its place there.
+	function ns.bagPair(id)
+		local raw = MADE[id]
+		return raw or id, raw and 1 or 2
+	end
+end
+
+-- top: the dearest price for one in the item's pair (SortItems). An item's own stacks: the full
+-- ones, then what is left over (user, 2026-12-28).
 local function ItemOrder(a, b)
 	if a.g ~= b.g then return a.g < b.g end
 	local _, pa = Pinned(a.t.hyperlink)
@@ -857,22 +876,27 @@ local function ItemOrder(a, b)
 	pa, pb = pa or 1000, pb or 1000
 	if pa ~= pb then return pa < pb end
 	if a.top ~= b.top then return a.top > b.top end
-	if a.t.itemID ~= b.t.itemID then return a.t.itemID < b.t.itemID end
-	if a.v ~= b.v then return a.v > b.v end
+	if a.pair ~= b.pair then return a.pair < b.pair end
+	if a.t.itemID ~= b.t.itemID then return a.place < b.place end
+	if a.one ~= b.one then return a.one > b.one end
 	if (a.t.stackCount or 1) ~= (b.t.stackCount or 1) then return (a.t.stackCount or 1) > (b.t.stackCount or 1) end
 	return a.key < b.key
 end
 
 -- All stacks of one item side by side in its section (user, 2026-12-24: the
 -- small stacks of Runecloth went after dearer items, away from the full
--- ones): the items by their dearest stack, each item's own stacks after it.
+-- ones). The items by the price for one (user, 2026-12-28: by the whole stack
+-- they changed places with every piece looted).
 local function SortItems(items)
 	local top = {}
 	for _, it in ipairs(items) do
-		local k = it.g .. ":" .. it.t.itemID
-		if not top[k] or it.v > top[k] then top[k] = it.v end
+		it.pair, it.place = ns.bagPair(it.t.itemID)
+		local k = it.g .. ":" .. it.pair
+		-- No price known (-1): last, however many.
+		it.one = it.v > 0 and it.v / math.max(1, it.t.stackCount or 1) or it.v
+		if not top[k] or it.one > top[k] then top[k] = it.one end
 	end
-	for _, it in ipairs(items) do it.top = top[it.g .. ":" .. it.t.itemID] end
+	for _, it in ipairs(items) do it.top = top[it.g .. ":" .. it.pair] end
 	table.sort(items, ItemOrder)
 end
 
@@ -1193,8 +1217,8 @@ end
 -- No tab for the whole bag (user, 2026-12-25); the whole bag, in its sections,
 -- only while something is typed in the search, or it would miss the other tabs.
 local TAB_H = 42
--- Under them a thin line in the middle of this room, then the items (user,
--- 2026-12-25: the tabs and the items ran together).
+-- This room under them, then the items (user, 2026-12-25: the tabs and the
+-- items ran together); the line between them is the tabs' own.
 local TAB_GAP = 14
 local BAG_TABS = {
 	{ key = "gear", label = "Gear", icon = "INV_Chest_Chain" },
@@ -1223,12 +1247,31 @@ local function Searching()
 	local text = BagItemSearchBox and BagItemSearchBox:GetText()
 	return text ~= nil and text ~= "" and text ~= SEARCH
 end
--- All in the reagent bag on a tab of its own, whatever it is (user, 2026-12-25).
-local function TabOf(g, bag) return bag == REAGENT_BAG and "reagents" or TAB_OF[g] or "other" end
+-- A soul bag worn in the reagent bag's slot: by its family (4), or by the
+-- bag itself (containers, 1: soul bag, 1). A field: no locals left here.
+function bagTab.SoulWorn()
+	if NumSlots(REAGENT_BAG) == 0 then return false end
+	if Container.GetContainerNumFreeSlots then
+		local ok, _, family = pcall(Container.GetContainerNumFreeSlots, REAGENT_BAG)
+		if ok and type(family) == "number" and math.floor(family / 4) % 2 == 1 then return true end
+	end
+	if not (Container.ContainerIDToInventoryID and GetInventoryItemID) then return false end
+	local ok, id = pcall(function() return GetInventoryItemID("player", Container.ContainerIDToInventoryID(REAGENT_BAG)) end)
+	if not (ok and id) then return false end
+	local class, sub = ClassOf(id)
+	return class == 1 and sub == 1
+end
+-- All in the reagent bag on a tab of its own, whatever it is (user,
+-- 2026-12-25); but soul shards on Shards from any bag (user, 2026-12-26: they
+-- were on Reagents, their bag worn in that slot). soul: SoulWorn.
+local function TabOf(g, bag, soul)
+	if g == GROUP_SOUL then return "shards" end
+	return bag == REAGENT_BAG and not soul and "reagents" or TAB_OF[g] or "other"
+end
 -- Shards: on a warlock only (or with something in it), no use to others.
--- Reagents: with a reagent bag on.
+-- Reagents: with a reagent bag on, not a soul bag in its slot.
 local function TabShown(key)
-	if key == "reagents" then return NumSlots(REAGENT_BAG) > 0 end
+	if key == "reagents" then return NumSlots(REAGENT_BAG) > 0 and not bagTab.SoulWorn() end
 	if key ~= "shards" or bagTab.open == key or (bagTab.counts[key] or 0) > 0 then return true end
 	return UnitClass ~= nil and select(2, UnitClass("player")) == "WARLOCK"
 end
@@ -1245,11 +1288,12 @@ local function SetGone(b, gone)
 end
 
 -- An empty slot after the items: fainter, no number on it (user, 2026-12-25).
+ns.bagFreeAlpha = 0.7 -- the bank view's empty cells too
 local freeBtns = {}
 local function SetFree(b, free)
 	free = free or nil
 	if free == b.jdFree then return end
-	if not b.jdGone then b:SetAlpha(free and 0.7 or 1) end
+	if not b.jdGone then b:SetAlpha(free and ns.bagFreeAlpha or 1) end
 	b.jdFree, freeBtns[b] = free, free
 end
 local function AllBack()
@@ -1264,34 +1308,26 @@ local function ShowTabs(frame, x, y, width)
 	local row = frame.jdTabs
 	if not row then
 		row = CreateFrame("Frame", nil, frame)
-		row.line = row:CreateTexture(nil, "ARTWORK")
-		row.line:SetColorTexture(0.5, 0.42, 0.25, 0.8)
-		row.line:SetHeight(1)
-		row.line:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 0, -TAB_GAP / 2)
-		row.line:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, -TAB_GAP / 2)
 		row.tabs = {}
 		for i, def in ipairs(BAG_TABS) do
 			local b = CreateFrame("Button", nil, row)
 			b.bg = b:CreateTexture(nil, "BACKGROUND")
 			b.bg:SetAllPoints()
-			b.edges = {}
-			for k, pts in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
-				{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
-				local e = b:CreateTexture(nil, "BORDER")
-				e:SetPoint(pts[1])
-				e:SetPoint(pts[2])
-				if pts[3] then e:SetHeight(1) else e:SetWidth(1) end
-				b.edges[k] = e
-			end
+			b.bg:SetColorTexture(unpack(ns.Look.BUTTON))
+			b.line = b:CreateTexture(nil, "BORDER")
+			b.line:SetHeight(2)
+			b.line:SetPoint("BOTTOMLEFT")
+			b.line:SetPoint("BOTTOMRIGHT")
 			b.icon = b:CreateTexture(nil, "ARTWORK")
 			b.icon:SetSize(22, 22)
-			b.icon:SetPoint("TOP", 0, -4)
+			b.icon:SetPoint("TOP", 0, -3)
 			b.icon:SetTexture("Interface\\Icons\\" .. def.icon)
 			b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 			b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-			b.fs:SetPoint("BOTTOM", 0, 2)
+			b.fs:SetPoint("BOTTOM", 0, 4)
 			b.fs:SetText(def.label)
-			b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+			b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+			b:GetHighlightTexture():SetVertexColor(0.35, 0.75, 0.85, 0.12)
 			b:SetScript("OnClick", function()
 				local searching = Searching()
 				if bagTab.open == def.key and not searching then return end
@@ -1353,13 +1389,11 @@ local function ShowTabs(frame, x, y, width)
 		b:SetPoint("TOPLEFT", row, "TOPLEFT", at * w, 0)
 		if b:IsShown() then at = at + 1 end
 		b:SetSize(w - 2, TAB_H)
-		if on then b.bg:SetColorTexture(0.25, 0.19, 0.08, 0.95) else b.bg:SetColorTexture(0.08, 0.08, 0.08, 0.9) end
-		for _, e in ipairs(b.edges) do
-			if on then e:SetColorTexture(1, 0.82, 0, 1) else e:SetColorTexture(0.4, 0.37, 0.33, 0.9) end
-		end
+		b.line:SetColorTexture(unpack(ns.Look.DIM))
+		b.bg:SetColorTexture(unpack(on and ns.Look.PICKED or ns.Look.BUTTON))
 		-- Nothing in it: greyed, still there, so the others keep their places.
 		b.icon:SetDesaturated(n == 0)
-		local c = on and { 1, 0.82, 0 } or n == 0 and { 0.45, 0.45, 0.45 } or { 0.85, 0.83, 0.78 }
+		local c = on and ns.Look.GOLD or n == 0 and { 0.36, 0.42, 0.44 } or ns.Look.WHITE
 		b.fs:SetTextColor(c[1], c[2], c[3])
 	end
 	row:Show()
@@ -1417,7 +1451,7 @@ VisualPlan = function()
 	-- The reagent bag: its items like any other, its empty slots only in
 	-- Crafting (nothing else fits in them).
 	local reagentEmpty = {}
-	local absorbed = Absorbed()
+	local absorbed, soulWorn = Absorbed(), bagTab.SoulWorn()
 	if absorbed then
 		for slot = 1, NumSlots(REAGENT_BAG) do
 			local cell = { bag = REAGENT_BAG, slot = slot, key = REAGENT_BAG .. ":" .. slot }
@@ -1427,10 +1461,13 @@ VisualPlan = function()
 				if g == GROUP_HOME then g = GROUP_ITEM end
 				items[#items + 1] = { cell = cell, t = t, v = Value(t) or -1, key = Key(t), g = g }
 			else
-				reagentEmpty[#reagentEmpty + 1] = cell
+				local list = soulWorn and soulEmpty or reagentEmpty
+				list[#list + 1] = cell
 			end
 		end
 	end
+	-- The bag whose picture is on the first empty slot shown (BankView EmptyLook).
+	if empties[1] then ns.bagFreeBag = empties[1].bag end
 	local pos, blockOf = {}, {}
 	if home then pos[home.key] = { home = true } end
 	local N = #items + #empties + #reagentEmpty + #ammoEmpty + #soulEmpty
@@ -1530,9 +1567,10 @@ VisualPlan = function()
 	local counts, whole = {}, Searching()
 	-- The reagent bag taken off with its tab open.
 	if bagTab.open == "reagents" and NumSlots(REAGENT_BAG) == 0 then bagTab.open, bagTab.back = "gear", nil end
+	if bagTab.open == "reagents" and soulWorn then bagTab.open = "shards" end
 	for _, gr in ipairs(groups) do
 		for _, it in ipairs(gr.list) do
-			local tab = TabOf(gr.g, it.gap and split.bag or it.cell.bag)
+			local tab = TabOf(gr.g, it.gap and split.bag or it.cell.bag, soulWorn)
 			local shown = whole or bagTab.open == tab
 			if not it.blank then
 				counts[tab] = (counts[tab] or 0) + 1
@@ -1552,10 +1590,13 @@ VisualPlan = function()
 	-- it is full (user, 2026-12-25).
 	-- The normal bags' only: the reagent bag's, quiver's and soul
 	-- bag's (tail) take just their own things, so not counted, and not shown.
-	-- On Reagents the reagent bag's instead, the same way.
-	if bagTab.open == "reagents" and not whole then
+	-- On Reagents the reagent bag's instead, the same way; on Shards the soul
+	-- bag's, while it has any (shards go into the other bags after that).
+	local own = bagTab.open == "reagents" and reagentEmpty
+		or bagTab.open == "shards" and #soulEmpty > 0 and soulEmpty
+	if own and not whole then
 		for _, cell in ipairs(empties) do tail[#tail + 1] = cell end
-		empties = reagentEmpty
+		empties = own
 	end
 	-- All out of sight first, then the ones shown get their places below.
 	for _, list in ipairs({ tail, empties }) do
@@ -1742,7 +1783,7 @@ local function ShowSnake(frame, pos, x0, Y, dx, w, step, band, btnLevel, short, 
 		t:ClearAllPoints()
 		t:SetPoint("TOPLEFT", frame, "TOPLEFT", x, y)
 		t:SetSize(math.max(1, ew), math.max(1, eh))
-		t:SetColorTexture(c[1], c[2], c[3], 0.9)
+		t:SetColorTexture(ns.bagTone(c))
 		t:Show()
 	end
 	local m = 0
@@ -1768,8 +1809,8 @@ local function ShowSnake(frame, pos, x0, Y, dx, w, step, band, btnLevel, short, 
 		l:ClearAllPoints()
 		l:SetPoint("TOPLEFT", frame, "TOPLEFT", x, T + LABEL_H + 3)
 		l:SetSize(sw, LABEL_H)
-		l.bg:SetColorTexture(c[1] * 0.45, c[2] * 0.45, c[3] * 0.45, 0.9)
-		l.line:SetColorTexture(c[1], c[2], c[3], 1)
+		l.bg:SetColorTexture(ns.bagTone(c, 0.2))
+		l.line:SetColorTexture(ns.bagTone(c))
 		l.fs:SetTextColor(math.min(1, c[1] * 0.5 + 0.6), math.min(1, c[2] * 0.5 + 0.6), math.min(1, c[3] * 0.5 + 0.6))
 		l.fs:SetWidth(math.max(1, sw - 6))
 		local font, size = l.fs:GetFont()
@@ -1962,7 +2003,8 @@ local function LayoutCombined(frame)
 		local tc = frame.TitleContainer
 		local tb = tc and tc:IsShown() and tc:GetBottom()
 		local top = tb and (tb * (tc:GetEffectiveScale() or 1) / (frame:GetEffectiveScale() or 1) - ft) or (g.t + margin)
-		rowTop = top - margin
+		-- Under our head: it is lower than the game's title bar (Look.lua).
+		rowTop = top - margin - (tb and 6 or 0)
 		local x, y = g.l / k, rowTop / k
 		-- The sort button's gap from the box where the game put it (frame
 		-- units); the reset button goes in that row too, the box narrower
@@ -2157,7 +2199,8 @@ local function LayoutCombined(frame)
 	-- The game's grid has a gap between its rows but none under the last:
 	-- #ys * pitch takes one too many, given back here, and 3 more for the
 	-- section's border, so the last prices stay off the money line.
-	local under = (PRICES and pitch - gameH or 0) + 3
+	-- And 4 for the line over the money (Look.lua).
+	local under = (PRICES and pitch - gameH or 0) + 7
 	frame.jdH = base - #ys * pitch + Off(allRows) + shift + bands * BAND + tail + under
 	-- Few rows: still as tall as the icons at its side (user, 2026-12-25).
 	if ns.bagIconsHeight then frame.jdH = math.max(frame.jdH, ns.bagIconsHeight()) end
@@ -2225,7 +2268,7 @@ local function BoxReagentBag(frame)
 	box:SetPoint("TOPLEFT", frame, "TOPLEFT", left - fl - pad, top - ft + pad)
 	box:SetSize(right - left + 2 * pad, top - bottom + 2 * pad)
 	box.bg:Hide() -- frame only, no fill (user, 2026-12-08)
-	for _, e in ipairs(box.edges) do e:SetColorTexture(c[1], c[2], c[3], 0.9) end
+	for _, e in ipairs(box.edges) do e:SetColorTexture(ns.bagTone(c)) end
 	box:Show()
 end
 
@@ -2729,7 +2772,8 @@ local function WatchBagFrames()
 		if not cb or cb:IsShown() or not ReagentFrame() or type(OpenBackpack) ~= "function" then return end
 		if not (m and m.IsUsingCombinedBags and m:IsUsingCombinedBags()) then return end
 		-- On its own tab; the one before again when the bag shuts.
-		if bagTab.open ~= "reagents" then bagTab.open, bagTab.back = "reagents", bagTab.open end
+		local tab = bagTab.SoulWorn() and "shards" or "reagents"
+		if bagTab.open ~= tab then bagTab.open, bagTab.back = tab, bagTab.open end
 		local ok, err = pcall(OpenBackpack)
 		if not ok and BagAssistant_ReportError then BagAssistant_ReportError("BagValue reagent alone", err) end
 	end
@@ -2741,25 +2785,10 @@ local function WatchBagFrames()
 			Sink(f)
 			f:HookScript("OnShow", Sink)
 			pcall(MakeMovable, f)
-			-- Opaque (user, 2026-12-08: the quest tracker behind showed
-			-- through): a black base under the frame's own background.
-			local base = f:CreateTexture(nil, "BACKGROUND", nil, -8)
-			base:SetColorTexture(0, 0, 0, 1)
-			-- On it the quest log's background picture, as on our quest
-			-- windows (user, 2026-12-08: the black was too much), in place
-			-- of the game's dark background.
-			local pic = f:CreateTexture(nil, "BACKGROUND", nil, -7)
-			if ns.QuestBgTexture then ns.QuestBgTexture(pic) else pic:SetColorTexture(0, 0, 0, 0) end
-			f.jdLook = { base = base, pic = pic }
-			if f.Bg then
-				base:SetAllPoints(f.Bg)
-				pic:SetAllPoints(f.Bg)
-				if not ns.Off() then f.Bg:SetAlpha(0) end
-			else
-				base:SetPoint("TOPLEFT", 4, -20)
-				base:SetPoint("BOTTOMRIGHT", -4, 4)
-				pic:SetAllPoints(base)
-			end
+			-- Our look, looked at again on every opening: the game makes the
+			-- watched currencies' row later.
+			if not ns.Off() then ns.bagDress(f, true) end
+			f:HookScript("OnShow", function(self) if not ns.Off() then ns.bagDress(self, true) end end)
 			f:HookScript("OnShow", OnBagShow)
 			f:HookScript("OnHide", OnBagHide)
 			f:HookScript("OnShow", function(self)
@@ -2857,21 +2886,13 @@ local function AllBagFrames()
 	return list
 end
 
-local function Look(f, on)
-	if f.jdLook then
-		f.jdLook.base:SetShown(on)
-		f.jdLook.pic:SetShown(on)
-	end
-	if f.Bg then f.Bg:SetAlpha(on and 0 or 1) end
-end
-
 local function GameBags()
 	if sorting then StopSort() end
 	HidePrices()
 	SmallMoney(false)
 	wipe(hiddenTill)
 	for _, f in ipairs(AllBagFrames()) do
-		Look(f, false)
+		ns.bagDress(f, false)
 		if f.jdSnakeF then f.jdSnakeF:Hide() end
 		if f.jdTabs then f.jdTabs:Hide() end
 		if f.jdReagentBox then f.jdReagentBox:Hide() end
@@ -2919,7 +2940,7 @@ end
 
 local function OurBags()
 	for _, f in ipairs(AllBagFrames()) do
-		Look(f, true)
+		ns.bagDress(f, true)
 		Sink(f)
 	end
 end
@@ -3051,7 +3072,8 @@ local function Dump()
 		end
 	end
 	d.frames = frames
-	d.reagentBag = string.format("id=%s slots=%s open=%s", tostring(REAGENT_BAG), tostring(NumSlots(REAGENT_BAG)),
+	d.reagentBag = string.format("id=%s slots=%s soul=%s open=%s", tostring(REAGENT_BAG), tostring(NumSlots(REAGENT_BAG)),
+		tostring(bagTab.SoulWorn()),
 		tostring(IsBagOpen and IsBagOpen(REAGENT_BAG)))
 	local rf = ReagentFrame()
 	if rf then
@@ -3192,8 +3214,257 @@ end
 
 -- ------------------------------------------------------------ how many
 -- In an item's tooltip, how many of it are in the bags, all stacks together
--- (user, 2026-12-25). Under it how many are in the bank,
--- as it was on the last visit (BankView keeps it).
+-- (user, 2026-12-25). After it how many are in the bank,
+-- as it was on the last visit (BankView keeps it). Columns of the small
+-- table that Auction House Assistant's prices stand in too.
+-- A small table in an item's tooltip, one for all of our addons: Vendor and
+-- Auction (Auction House Assistant), In bags and In bank (Bag Assistant), in
+-- the look of Professions Assistant's table of mobs (user, 2026-12-27: as
+-- lines the prices stood at the far edge of a tooltip made wide by that
+-- table). As wide as what is in it. The same code in both addons, the first
+-- one loaded makes it: change it in both.
+-- Add(tip, order, head, cells, counts): a column more, or that column anew; its
+-- place goes by order; two cells: two prices under one head. counts: how many
+-- are on sale at each, in a line under them. True when it is in.
+-- IsLast(tip): nothing in the tooltip after the table.
+-- Width(tip), Fit(tip, width): made as wide as the tables under it (user,
+-- 2026-12-28: neat tables), the room shared among its columns.
+AssistantTipTable = AssistantTipTable or (function()
+	local PAD = 5
+	-- a corner of the round coin's picture, where there is nothing
+	local ROOM = " |TInterface\\MoneyFrame\\UI-CopperIcon:1:%d:0:0:64:64:0:1:0:1|t"
+	local states = setmetatable({}, { __mode = "k" })
+	local thinFont, rowFont, ruler
+	-- what the game says of its own tooltip's lines can be a secret value, not to
+	-- be compared (user, 2026-12-28: an error at the auction house)
+	local function Secret(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
+
+	local function Line(tip, n) return _G[tip:GetName() .. "TextLeft" .. n] end
+
+	local function Wipe(s)
+		for _, fs in ipairs(s.cells) do fs:Hide() end
+		for _, tx in ipairs(s.texs) do tx:Hide() end
+		s.cellsUsed, s.texsUsed = 0, 0
+	end
+	-- the ground and the frame's gold of our windows (user, 2026-12-28: "what
+	-- blue is that? compare it with Damage's"), while the table is there
+	local function Paint(tip, s)
+		if not s.bg then
+			s.bg = tip:CreateTexture(nil, "BACKGROUND", nil, 6)
+			s.bg:SetPoint("TOPLEFT", tip, "TOPLEFT", 3, -3)
+			s.bg:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", -3, 3)
+			s.bg:SetColorTexture(0.020, 0.071, 0.098, 1)
+		end
+		s.bg:Show()
+		s.painted = tip.NineSlice
+		if s.painted and s.painted.SetBorderColor then s.painted:SetBorderColor(0.76, 0.54, 0.16, 1) end
+	end
+	local function Clear(s)
+		Wipe(s)
+		if s.bg then s.bg:Hide() end
+		if s.painted and s.painted.SetBorderColor then s.painted:SetBorderColor(1, 1, 1, 1) end
+		s.painted = nil
+		for _, th in ipairs(s.thin) do th[1]:SetFontObject(th[2] or GameTooltipText) end
+		s.thin, s.cols, s.first, s.mark, s.more, s.wide = {}, {}, nil, nil, nil, nil
+	end
+	local function State(tip)
+		local s = states[tip]
+		if not s then
+			s = { cells = {}, texs = {}, thin = {}, cols = {}, cellsUsed = 0, texsUsed = 0 }
+			states[tip] = s
+			tip:HookScript("OnHide", function() Clear(s) end)
+			if tip:HasScript("OnTooltipCleared") then tip:HookScript("OnTooltipCleared", function() Clear(s) end) end
+		end
+		return s
+	end
+	-- its lines are still the ones it was laid on
+	local function Live(tip, s)
+		if not (s.first and tip:NumLines() >= s.first + 3) then return false end
+		local text = Line(tip, s.first + 1):GetText()
+		return Secret(text) or s.mark == nil or text == s.mark
+	end
+
+	-- a line a few pixels high: the room over and under the table
+	local function Thin(tip, s, n)
+		if not thinFont then
+			thinFont = CreateFont("AssistantTipTableThinFont")
+			thinFont:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 3, "")
+		end
+		local fs = Line(tip, n)
+		s.thin[#s.thin + 1] = { fs, fs:GetFontObject() }
+		fs:SetFontObject(thinFont)
+	end
+
+	-- a row's line: a little higher than its words
+	local function Row(tip, s, n)
+		if not rowFont then
+			rowFont = CreateFont("AssistantTipTableRowFont")
+			local file, size = GameTooltipText:GetFont()
+			rowFont:SetFont(file or STANDARD_TEXT_FONT, (size or 12) + 4, "")
+		end
+		local fs = Line(tip, n)
+		s.thin[#s.thin + 1] = { fs, fs:GetFontObject() }
+		fs:SetFontObject(rowFont)
+	end
+
+	local function Cell(tip, s, text, r, g, b)
+		s.cellsUsed = s.cellsUsed + 1
+		local fs = s.cells[s.cellsUsed]
+		if not fs then
+			fs = tip:CreateFontString(nil, "ARTWORK", "GameTooltipText")
+			fs:SetJustifyH("LEFT")
+			fs:SetWordWrap(false)
+			s.cells[s.cellsUsed] = fs
+		end
+		fs:ClearAllPoints()
+		fs:SetWidth(0)
+		fs:SetText(text)
+		fs:SetTextColor(r, g, b)
+		fs:Show()
+		return fs, math.ceil(fs:GetStringWidth())
+	end
+	local function Tex(tip, s, layer, r, g, b, a)
+		s.texsUsed = s.texsUsed + 1
+		local tx = s.texs[s.texsUsed]
+		if not tx then
+			tx = tip:CreateTexture(nil, "BORDER")
+			s.texs[s.texsUsed] = tx
+		end
+		tx:SetDrawLayer(layer)
+		tx:SetColorTexture(r, g, b, a)
+		tx:ClearAllPoints()
+		tx:Show()
+		return tx
+	end
+
+	-- a line more, under the prices; not when something stands under the table
+	local function More(tip, s)
+		if s.more or tip:NumLines() ~= s.first + 3 then return end
+		local th = table.remove(s.thin)
+		th[1]:SetFontObject(th[2] or GameTooltipText)
+		Row(tip, s, s.first + 3)
+		tip:AddLine(" ")
+		Thin(tip, s, s.first + 4)
+		s.more = true
+	end
+
+	local function Lay(tip, s, extra, rest)   -- room more in each cell, and in the last
+		Wipe(s)
+		local head, vals = Line(tip, s.first + 1), Line(tip, s.first + 2)
+		local foot = s.more and Line(tip, s.first + 3) or vals
+		local function Up(x, from, point)   -- a line down to the table's foot
+			local tx = Tex(tip, s, "ARTWORK", 0.12, 0.22, 0.25, 1)
+			tx:SetWidth(1)
+			tx:SetPoint("TOPLEFT", head, point, x, from)
+			tx:SetPoint("BOTTOMLEFT", foot, "BOTTOMLEFT", x, -1)
+		end
+		local x = 0
+		for k, col in ipairs(s.cols) do
+			Up(x, 1, "TOPLEFT")
+			local h, need = Cell(tip, s, col.head, 1, 0.80, 0.39)
+			local at = x
+			for i, text in ipairs(col.cells) do
+				if i > 1 then Up(at, -1, "BOTTOMLEFT") end
+				local many = col.counts and col.counts[i] and "\195\151" .. col.counts[i]
+				-- no line for it: after the price
+				if many and not s.more then text = text .. " |cff999999" .. many .. "|r" end
+				local fs, w = Cell(tip, s, text, 1, 1, 1)
+				local under, uw
+				if many and s.more then
+					under, uw = Cell(tip, s, many, 0.6, 0.6, 0.6)
+					w = math.max(w, uw)
+				end
+				-- a head wider than its prices: the last one takes the rest
+				if i == #col.cells then w = math.max(w, x + need - at) end
+				w = w + extra + (k == #s.cols and i == #col.cells and rest or 0)
+				fs:SetPoint("LEFT", vals, "LEFT", at + PAD, 0)
+				if under then under:SetPoint("LEFT", foot, "LEFT", at + PAD, 0) end
+				at = at + w + PAD * 2
+			end
+			h:SetPoint("LEFT", head, "LEFT", x + PAD, 0)
+			x = at
+		end
+		Up(x, 1, "TOPLEFT")
+		local band = Tex(tip, s, "BORDER", 0.060, 0.125, 0.160, 1)
+		band:SetPoint("TOPLEFT", head, "TOPLEFT", 0, 1)
+		band:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", 0, -1)
+		band:SetWidth(x)
+		for _, at in ipairs({ { head, "TOPLEFT", 1 }, { head, "BOTTOMLEFT", -1 }, { foot, "BOTTOMLEFT", -1 } }) do
+			local tx = Tex(tip, s, "ARTWORK", 0.12, 0.22, 0.25, 1)
+			tx:SetHeight(1)
+			tx:SetWidth(x)
+			tx:SetPoint("LEFT", at[1], at[2], 0, at[3])
+		end
+		-- the tooltip no narrower than the table: its line holds that much room
+		-- The picture in it grows with the line's font: measured, and set right.
+		-- With tables under it they hold the width (Fit).
+		if s.wide then
+			head:SetText(ROOM:format(1))
+		else
+			-- measured in a text of ours, in the same font: not a secret there
+			if not ruler then
+				ruler = UIParent:CreateFontString(nil, "ARTWORK", "GameTooltipText")
+				ruler:SetFontObject(rowFont)
+				ruler:Hide()
+			end
+			ruler:SetText(ROOM:format(x))
+			local w = ruler:GetStringWidth()
+			head:SetText(ROOM:format(w > x + 1 and math.max(1, math.floor(x * x / w)) or x))
+		end
+		s.mark = head:GetText()
+		if Secret(s.mark) then s.mark = nil end
+		return x
+	end
+	local function Draw(tip, s)
+		s.width = Lay(tip, s, 0, 0)
+		local room = (s.wide or 0) - s.width
+		if room > 0 then
+			local n = 0
+			for _, col in ipairs(s.cols) do n = n + #col.cells end
+			local each = math.floor(room / n)
+			Lay(tip, s, each, room - each * n)
+		end
+		Paint(tip, s)
+	end
+
+	local M = {}
+	function M.Add(tip, order, head, cells, counts)
+		if not (tip:GetName() and cells[1]) then return false end
+		local s = State(tip)
+		if not Live(tip, s) then
+			Clear(s)
+			s.first = tip:NumLines() + 1
+			for _ = 1, 4 do tip:AddLine(" ") end
+			Thin(tip, s, s.first)
+			Row(tip, s, s.first + 1)
+			Row(tip, s, s.first + 2)
+			Thin(tip, s, s.first + 3)
+		end
+		for i = #s.cols, 1, -1 do
+			if s.cols[i].order == order then table.remove(s.cols, i) end
+		end
+		s.cols[#s.cols + 1] = { order = order, head = head, cells = cells, counts = counts }
+		if counts and next(counts) then More(tip, s) end
+		table.sort(s.cols, function(a, b) return a.order < b.order end)
+		Draw(tip, s)
+		return true
+	end
+	function M.IsLast(tip)
+		local s = states[tip]
+		return s and Live(tip, s) and tip:NumLines() == s.first + (s.more and 4 or 3) or false
+	end
+	function M.Width(tip)
+		local s = states[tip]
+		return s and Live(tip, s) and s.width or 0
+	end
+	function M.Fit(tip, width)
+		local s = states[tip]
+		if not (s and Live(tip, s)) then return end
+		s.wide = width
+		Draw(tip, s)
+	end
+	return M
+end)()
 do
 	-- By name too: rings "of Fire Protection" and "of the Bear" are one itemID.
 	local function Same(link) return link and link:match("%[(.-)%]") end
@@ -3221,39 +3492,27 @@ do
 		end
 		return n
 	end
-	-- "x5" in line with Auctionator's prices in the same tooltip (user,
-	-- 2026-12-25): the number under the copper's coin, COIN wide, the x close
-	-- before it. A longer number ends where the coin does.
-	local COIN = 12
-	-- Room of w: a corner of the round coin's picture, where there is nothing.
-	local function Room(w)
-		w = math.floor(w + 0.5)
-		return w > 0 and "|TInterface\\MoneyFrame\\UI-CopperIcon:1:" .. w .. ":0:0:64:64:0:1:0:1|t" or ""
-	end
-	local ruler
-	local function Width(text)
-		ruler = ruler or CreateFrame("Frame"):CreateFontString(nil, "ARTWORK", "GameTooltipText")
-		ruler:SetText(text)
-		return ruler:GetStringWidth() or 0
-	end
-	local function Times(n)
-		local free = math.max(0, COIN - Width(n))
-		local left = math.floor(free / 2 + 0.5)
-		return "x" .. Room(math.max(2, left)) .. n .. Room(free - left)
-	end
 	local function AddCount(tip, data)
 		if ns.Off() or tip ~= GameTooltip then return end
-		-- The All view says it itself, place by place.
+		-- An item of the All view: its own counts, place by place. In the table
+		-- too, not a line under everything else (user, 2026-12-28).
 		local owner = tip.GetOwner and tip:GetOwner()
-		if type(owner) == "table" and owner.src then return end
+		local src = type(owner) == "table" and owner.src
+		if type(src) == "table" then
+			for i, place in ipairs({ { "bag", "In bags" }, { "bank", "In bank" }, { "guild", "In guild bank" } }) do
+				local n = src[place[1]]
+				if n and AssistantTipTable.Add(tip, 2 + i, place[2], { tostring(n) }) then owner.counted = true end
+			end
+			return
+		end
 		local link = type(data) == "table" and data.hyperlink or nil
 		if not link and tip.GetItem then link = select(2, tip:GetItem()) end
 		local id = type(data) == "table" and data.id or link and tonumber(link:match("item:(%d+)"))
 		if not id then return end
 		local n = CountOf(id, link)
-		if n > 0 then tip:AddDoubleLine("In bags", Times(n), 1, 0.82, 0, 1, 1, 1) end
+		if n > 0 then AssistantTipTable.Add(tip, 3, "In bags", { tostring(n) }) end
 		local b = BankCount(id, link)
-		if b > 0 then tip:AddDoubleLine("In bank", Times(b), 1, 0.82, 0, 1, 1, 1) end
+		if b > 0 then AssistantTipTable.Add(tip, 4, "In bank", { tostring(b) }) end
 	end
 	if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
 		TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data) pcall(AddCount, tip, data) end)
