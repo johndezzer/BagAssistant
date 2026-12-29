@@ -3217,15 +3217,15 @@ end
 -- (user, 2026-12-25). After it how many are in the bank,
 -- as it was on the last visit (BankView keeps it). Columns of the small
 -- table that Auction House Assistant's prices stand in too.
--- A small table in an item's tooltip, one for all of our addons: Vendor and
--- Auction (Auction House Assistant), In bags and In bank (Bag Assistant), in
+-- A small table in an item's tooltip, one for all of our addons: Vendor, Min
+-- and Median (Auction House Assistant), In bags and In bank (Bag Assistant), in
 -- the look of Professions Assistant's table of mobs (user, 2026-12-27: as
 -- lines the prices stood at the far edge of a tooltip made wide by that
 -- table). As wide as what is in it. The same code in both addons, the first
 -- one loaded makes it: change it in both.
--- Add(tip, order, head, cells, counts): a column more, or that column anew; its
--- place goes by order; two cells: two prices under one head. counts: how many
--- are on sale at each, in a line under them. True when it is in.
+-- Add(tip, order, head, cells): a column more, or that column anew; its place
+-- goes by order; two cells: two prices under one head. True when it is in. How
+-- many are on sale at each is not said (user, 2026-12-28: noise).
 -- IsLast(tip): nothing in the tooltip after the table.
 -- Width(tip), Fit(tip, width): made as wide as the tables under it (user,
 -- 2026-12-28: neat tables), the room shared among its columns.
@@ -3265,7 +3265,7 @@ AssistantTipTable = AssistantTipTable or (function()
 		if s.painted and s.painted.SetBorderColor then s.painted:SetBorderColor(1, 1, 1, 1) end
 		s.painted = nil
 		for _, th in ipairs(s.thin) do th[1]:SetFontObject(th[2] or GameTooltipText) end
-		s.thin, s.cols, s.first, s.mark, s.more, s.wide = {}, {}, nil, nil, nil, nil
+		s.thin, s.cols, s.first, s.mark, s.wide = {}, {}, nil, nil, nil
 	end
 	local function State(tip)
 		local s = states[tip]
@@ -3337,26 +3337,14 @@ AssistantTipTable = AssistantTipTable or (function()
 		return tx
 	end
 
-	-- a line more, under the prices; not when something stands under the table
-	local function More(tip, s)
-		if s.more or tip:NumLines() ~= s.first + 3 then return end
-		local th = table.remove(s.thin)
-		th[1]:SetFontObject(th[2] or GameTooltipText)
-		Row(tip, s, s.first + 3)
-		tip:AddLine(" ")
-		Thin(tip, s, s.first + 4)
-		s.more = true
-	end
-
 	local function Lay(tip, s, extra, rest)   -- room more in each cell, and in the last
 		Wipe(s)
 		local head, vals = Line(tip, s.first + 1), Line(tip, s.first + 2)
-		local foot = s.more and Line(tip, s.first + 3) or vals
 		local function Up(x, from, point)   -- a line down to the table's foot
 			local tx = Tex(tip, s, "ARTWORK", 0.12, 0.22, 0.25, 1)
 			tx:SetWidth(1)
 			tx:SetPoint("TOPLEFT", head, point, x, from)
-			tx:SetPoint("BOTTOMLEFT", foot, "BOTTOMLEFT", x, -1)
+			tx:SetPoint("BOTTOMLEFT", vals, "BOTTOMLEFT", x, -1)
 		end
 		local x = 0
 		for k, col in ipairs(s.cols) do
@@ -3365,20 +3353,11 @@ AssistantTipTable = AssistantTipTable or (function()
 			local at = x
 			for i, text in ipairs(col.cells) do
 				if i > 1 then Up(at, -1, "BOTTOMLEFT") end
-				local many = col.counts and col.counts[i] and "\195\151" .. col.counts[i]
-				-- no line for it: after the price
-				if many and not s.more then text = text .. " |cff999999" .. many .. "|r" end
 				local fs, w = Cell(tip, s, text, 1, 1, 1)
-				local under, uw
-				if many and s.more then
-					under, uw = Cell(tip, s, many, 0.6, 0.6, 0.6)
-					w = math.max(w, uw)
-				end
 				-- a head wider than its prices: the last one takes the rest
 				if i == #col.cells then w = math.max(w, x + need - at) end
 				w = w + extra + (k == #s.cols and i == #col.cells and rest or 0)
 				fs:SetPoint("LEFT", vals, "LEFT", at + PAD, 0)
-				if under then under:SetPoint("LEFT", foot, "LEFT", at + PAD, 0) end
 				at = at + w + PAD * 2
 			end
 			h:SetPoint("LEFT", head, "LEFT", x + PAD, 0)
@@ -3389,7 +3368,7 @@ AssistantTipTable = AssistantTipTable or (function()
 		band:SetPoint("TOPLEFT", head, "TOPLEFT", 0, 1)
 		band:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", 0, -1)
 		band:SetWidth(x)
-		for _, at in ipairs({ { head, "TOPLEFT", 1 }, { head, "BOTTOMLEFT", -1 }, { foot, "BOTTOMLEFT", -1 } }) do
+		for _, at in ipairs({ { head, "TOPLEFT", 1 }, { head, "BOTTOMLEFT", -1 }, { vals, "BOTTOMLEFT", -1 } }) do
 			local tx = Tex(tip, s, "ARTWORK", 0.12, 0.22, 0.25, 1)
 			tx:SetHeight(1)
 			tx:SetWidth(x)
@@ -3428,7 +3407,7 @@ AssistantTipTable = AssistantTipTable or (function()
 	end
 
 	local M = {}
-	function M.Add(tip, order, head, cells, counts)
+	function M.Add(tip, order, head, cells)
 		if not (tip:GetName() and cells[1]) then return false end
 		local s = State(tip)
 		if not Live(tip, s) then
@@ -3443,15 +3422,14 @@ AssistantTipTable = AssistantTipTable or (function()
 		for i = #s.cols, 1, -1 do
 			if s.cols[i].order == order then table.remove(s.cols, i) end
 		end
-		s.cols[#s.cols + 1] = { order = order, head = head, cells = cells, counts = counts }
-		if counts and next(counts) then More(tip, s) end
+		s.cols[#s.cols + 1] = { order = order, head = head, cells = cells }
 		table.sort(s.cols, function(a, b) return a.order < b.order end)
 		Draw(tip, s)
 		return true
 	end
 	function M.IsLast(tip)
 		local s = states[tip]
-		return s and Live(tip, s) and tip:NumLines() == s.first + (s.more and 4 or 3) or false
+		return s and Live(tip, s) and tip:NumLines() == s.first + 3 or false
 	end
 	function M.Width(tip)
 		local s = states[tip]
