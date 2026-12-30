@@ -27,7 +27,7 @@
 
 - Prices by the auction: under each item the stack at the lowest auction price for one (Auctionator's last scan), light blue; the vendor's price, white, only when the auction has none. The Total and the order inside each section go by it too, in the bag and in the Bank, Guild bank and All tabs. The Scrap sum stays the vendor's.
 
-- Item tooltips: Have (in your bags) and In bank stand in a small table, the same one as Auction House Assistant's Vendor and Auction, as wide as the tables of Professions Assistant under it.
+- Item tooltips: how many you have stands at the right of the item's name: x5 for your bags, bank x20 after it, in grey.
 - The game's own "Sell Price" line is gone from item tooltips: the stack's price is under the item in the bag. It comes back when Bag Assistant is turned off.
 - "Bag Assistant on" tick at the top of its options: untick it and the addon stops right away, no reload: the bags are the game's own again (no prices, tabs, sorting, Max button), and it stays in the options to be ticked on again. "Bags by price" now lays the open bags out again at once too.
 - The bags lie under every window now, the auction house's among them, however late they were opened: one layer lower than the game's windows. Their tabs (Bag, Bank, Guild bank, All, Comp) and the bank view sit just over them, under any window. The bag's own buttons under the bank view take no click.

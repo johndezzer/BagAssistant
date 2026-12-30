@@ -834,7 +834,7 @@ local function Cell(i)
 	b:SetScript("OnEnter", function(self)
 		if not self.link then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		self.counted = nil   -- the counts are in its table (BagValue.lua)
+		self.counted = nil   -- the counts are by its name (BagValue.lua)
 		-- an item in the bags: its own tooltip (a vendor's price at a vendor)
 		if not (self.bag and GameTooltip.SetBagItem and pcall(GameTooltip.SetBagItem, GameTooltip, self.bag, self.slot)) then
 			pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
