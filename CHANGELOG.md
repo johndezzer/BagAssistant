@@ -9,6 +9,7 @@
 - The bag window, the bank tabs too, is never shorter than the four icons at its side.
 - The reagent bag never opens as a window of its own: its slot in the bag bar opens the backpack on the Reagents tab; a second click shuts it.
 - 10 slots in a row, the window as wide as they are, its tabs equally wide; the slots and the icons at the bag's side as big as the game's own.
+- The icons at the bag's side and the Bank, Guild bank and All in one windows lie in the bag's own layer: a window over the bag (Dungeon Journal, with "Bags over other windows" on) covers them too, they no longer show through it.
 - Bags in one stands right under the bag, before the bank, with your money at the bottom right.
 - The Bank, Guild bank and All in one windows can be dragged by their title, in combat too; the bag moves with them.
 - No Total in the bag, the bank and the guild bank any more. Scrap's sum and your money stay.

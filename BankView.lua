@@ -1119,13 +1119,13 @@ local function UpdateTabs()
 	end
 end
 
--- The tabs and the bank view one strata over the bags, at the bottom of
--- it (user, 2026-12-12). The bags lie one strata under the game's windows
--- (BagValue Sink: LOW), so this is the windows' own strata (MEDIUM): over
--- every part of the bags whatever their levels, so the tabs and All take
--- their clicks and the unseen backpack's buttons none (three tries at
--- levels within the bags' strata failed: All took no click); and at the
--- bottom of it, so any window open with them is drawn over them.
+-- The tabs and the bank view in the bags' own strata (BagValue: LOW, or HIGH
+-- with the bags over other windows), so what covers the bag covers them too
+-- (user, 2026-12-30: one strata over the bags they were in the Dungeon
+-- Journal's, DIALOG, and lay among its parts, over its text). The tabs are
+-- outside the bag's edge; under the bank view the unseen backpack goes one
+-- strata lower (BagValue BagStrata), so the tabs and All take their clicks
+-- and its buttons none (user, 2026-12-12: levels within one strata failed).
 local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG", "TOOLTIP" }
 local function Above(s)
 	for i, v in ipairs(STRATA) do
@@ -1134,11 +1134,12 @@ local function Above(s)
 	return "MEDIUM"
 end
 
+local LEVEL = 100 -- over what else is in that strata: chat, unit frames
 local stackedAt
 local function Stack()
 	local cb = ContainerFrameCombinedBags
 	if not (holder and cb) then return end
-	local strata = Above(cb:GetFrameStrata())
+	local strata = ns.bagStrata()
 	-- A frame and all of it, each child a level over its parent (as made:
 	-- nothing in them sets a level of its own): here a frame's new level
 	-- does not always carry its children along.
@@ -1148,13 +1149,12 @@ local function Stack()
 		for _, c in ipairs({ fr:GetChildren() }) do Tree(c, level + 1) end
 	end
 	-- The blocker under the view, the tabs over the blocker (they lie over
-	-- the backpack's left edge when the view is narrower than it); all low,
-	-- under the windows.
+	-- the backpack's left edge when the view is narrower than it).
 	if panel then
-		Tree(panel.blocker, 1)
-		Tree(panel, 2)
+		Tree(panel.blocker, LEVEL)
+		Tree(panel, LEVEL + 1)
 	end
-	Tree(holder, 3)
+	Tree(holder, LEVEL + 2)
 	stackedAt = strata .. ":" .. (panel and "p" or "")
 end
 
@@ -1229,7 +1229,7 @@ local function Restack()
 	if ns.Off() then return end -- turned off (Options)
 	local cb = ContainerFrameCombinedBags
 	if not (holder and cb) then return end
-	if stackedAt ~= Above(cb:GetFrameStrata()) .. ":" .. (panel and "p" or "") then Stack() end
+	if stackedAt ~= ns.bagStrata() .. ":" .. (panel and "p" or "") then Stack() end
 end
 
 local function Anchor()
@@ -1643,6 +1643,8 @@ local function ShowView()
 		BagAlpha(0)
 		Redraw()
 	end
+	-- The backpack under the view, or back in its own strata.
+	if ns.bagSink then ns.bagSink() end
 	Anchor()
 	UpdateTabs()
 end

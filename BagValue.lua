@@ -2732,8 +2732,15 @@ end
 -- VuhDo's frames and ForeverAuras' icons lay over the bags), one strata over
 -- the game's windows: over other addons' frames, and over the auction house
 -- or a vendor open with them too.
-local function BagStrata()
+-- The bags unseen under the bank view: one strata lower still, so the view
+-- lies over all of them in the bags' own strata (BankView Stack).
+ns.bagStrata = function()
 	return (type(BagAssistantDB) == "table" and BagAssistantDB.bagsOnTop) and "HIGH" or "LOW"
+end
+local function BagStrata()
+	local strata = ns.bagStrata()
+	if not (ns.bagAway and ns.bagAway()) then return strata end
+	return strata == "HIGH" and "MEDIUM" or "BACKGROUND"
 end
 local function Sink(f)
 	if ns.Off() then return end -- turned off (Options)
@@ -3224,11 +3231,10 @@ end
 -- table). As wide as what is in it. The same code in both addons, the first
 -- one loaded makes it: change it in both.
 -- Add(tip, order, head, cells): a column more, or that column anew; its place
--- goes by order; two cells: two prices under one head. True when it is in. How
--- many are on sale at each is not said (user, 2026-12-28: noise).
+-- goes by order; two cells: two prices under one head. True when it is in.
 -- IsLast(tip): nothing in the tooltip after the table.
 -- Width(tip), Fit(tip, width): made as wide as the tables under it (user,
--- 2026-12-28: neat tables), the room shared among its columns.
+-- 2026-12-28: neat tables), in equal columns, as those are (user, 2026-12-30).
 AssistantTipTable = AssistantTipTable or (function()
 	local PAD = 5
 	-- a corner of the round coin's picture, where there is nothing
@@ -3337,8 +3343,30 @@ AssistantTipTable = AssistantTipTable or (function()
 		return tx
 	end
 
-	local function Lay(tip, s, extra, rest)   -- room more in each cell, and in the last
+	-- Equal shares of `wide`; what needs more than its share has what it needs, the
+	-- others share the rest. The same as in Professions Assistant (Reagents.lua Share).
+	local function Share(needs, wide)
+		local out, left, n, each = {}, wide, #needs, 0
+		repeat
+			local again = false
+			each = math.floor(left / math.max(n, 1))
+			for i, w in ipairs(needs) do
+				if not out[i] and w > each then out[i], left, n, again = w, left - w, n - 1, true end
+			end
+		until not again
+		local last = #needs   -- the odd pixels
+		for i in ipairs(needs) do
+			if not out[i] then out[i], left, last = each, left - each, i end
+		end
+		out[last] = out[last] + left
+		return out
+	end
+
+	-- widths: of each cell, its edges too; nil: as wide as what is in it. The
+	-- table's width back, and each cell's.
+	local function Lay(tip, s, widths)
 		Wipe(s)
+		local had = {}
 		local head, vals = Line(tip, s.first + 1), Line(tip, s.first + 2)
 		local function Up(x, from, point)   -- a line down to the table's foot
 			local tx = Tex(tip, s, "ARTWORK", 0.12, 0.22, 0.25, 1)
@@ -3347,7 +3375,7 @@ AssistantTipTable = AssistantTipTable or (function()
 			tx:SetPoint("BOTTOMLEFT", vals, "BOTTOMLEFT", x, -1)
 		end
 		local x = 0
-		for k, col in ipairs(s.cols) do
+		for _, col in ipairs(s.cols) do
 			Up(x, 1, "TOPLEFT")
 			local h, need = Cell(tip, s, col.head, 1, 0.80, 0.39)
 			local at = x
@@ -3356,9 +3384,9 @@ AssistantTipTable = AssistantTipTable or (function()
 				local fs, w = Cell(tip, s, text, 1, 1, 1)
 				-- a head wider than its prices: the last one takes the rest
 				if i == #col.cells then w = math.max(w, x + need - at) end
-				w = w + extra + (k == #s.cols and i == #col.cells and rest or 0)
+				had[#had + 1] = w + PAD * 2
 				fs:SetPoint("LEFT", vals, "LEFT", at + PAD, 0)
-				at = at + w + PAD * 2
+				at = at + (widths and widths[#had] or had[#had])
 			end
 			h:SetPoint("LEFT", head, "LEFT", x + PAD, 0)
 			x = at
@@ -3392,17 +3420,12 @@ AssistantTipTable = AssistantTipTable or (function()
 		end
 		s.mark = head:GetText()
 		if Secret(s.mark) then s.mark = nil end
-		return x
+		return x, had
 	end
 	local function Draw(tip, s)
-		s.width = Lay(tip, s, 0, 0)
-		local room = (s.wide or 0) - s.width
-		if room > 0 then
-			local n = 0
-			for _, col in ipairs(s.cols) do n = n + #col.cells end
-			local each = math.floor(room / n)
-			Lay(tip, s, each, room - each * n)
-		end
+		local had
+		s.width, had = Lay(tip, s)
+		if (s.wide or 0) > s.width then Lay(tip, s, Share(had, s.wide)) end
 		Paint(tip, s)
 	end
 
