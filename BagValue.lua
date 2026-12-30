@@ -3457,10 +3457,17 @@ AssistantTipTable = AssistantTipTable or (function()
 			tx:SetPoint("TOPLEFT", head, "TOPLEFT", edges[ci], 1)
 			tx:SetPoint("BOTTOMLEFT", foot, "BOTTOMLEFT", edges[ci], -1)
 		end
-		local band = Tex(tip, s, "BORDER", 0.060, 0.125, 0.160, 1)
-		band:SetPoint("TOPLEFT", head, "TOPLEFT", 0, 1)
-		band:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", 0, -1)
-		band:SetWidth(wide)
+		local function Band(line, x, w)
+			local band = Tex(tip, s, "BORDER", 0.060, 0.125, 0.160, 1)
+			band:SetPoint("TOPLEFT", line, "TOPLEFT", x, 1)
+			band:SetPoint("BOTTOMLEFT", line, "BOTTOMLEFT", x, -1)
+			band:SetWidth(w)
+		end
+		Band(head, 0, wide)
+		-- no number: the cell in the head's colour, not a hole (user, 2026-12-30)
+		for i, row in ipairs(s.rows) do
+			if cols == 3 and not row.count then Band(Line(tip, s.first + 1 + i), edges[3], widths[3]) end
+		end
 		-- the tooltip no narrower than the table: its line holds that much room
 		-- The picture in it grows with the line's font: measured, and set right.
 		-- With tables under it they hold the width (Fit).
