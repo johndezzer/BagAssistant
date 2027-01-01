@@ -3,6 +3,7 @@
 ## 0.6.0
 
 - Item tooltips: the table of prices is always as wide as the tooltip; beside a long text it ended halfway.
+- Item tooltips: in a wide table of prices the names and the prices share the width in halves; all the room went to the names.
 - Options: a new look: a round icon by the name, a deep blue ground, bronze frames, a thin line under the name, white words on the buttons and small square ticks.
 - Bags and bank let a little of the world through, as Damage Assistant's.
 - Bags and bank: the same new look: a deep blue ground in a double frame of bronze and gold, a round icon and a large gold name on top, a small square close button, tabs with a gold line under the open one, quieter colours round the sections. With the addon turned off the bags are the game's own again.
