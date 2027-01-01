@@ -370,15 +370,31 @@ local STRIP = 12
 local PRICES = false
 local ROOM = PRICES and STRIP - 1 or 0
 
+-- What we draw on a slot. Its parts are made when first shown (user,
+-- 2026-12-30: 631 textures at the first opening, nearly all never seen).
 local function PriceLabel(btn)
-	if btn.jdPrice then return btn.jdPrice end
-	-- The icon keeps the whole cell; the price goes on a strip UNDER it, in the
-	-- room made by pushing the next row down (user, 2026-12-06).
-	-- On a frame of its own above the button, so the button's own textures
-	-- never draw over it.
-	local holder = CreateFrame("Frame", nil, btn)
-	holder:SetAllPoints(btn)
-	holder:SetFrameLevel(btn:GetFrameLevel() + 5)
+	btn.jdPrice = btn.jdPrice or { btn = btn }
+	return btn.jdPrice
+end
+
+local Strip, Decorate, HideLabel
+do -- (the 200-locals limit of the main chunk)
+-- On a frame of its own above the button, so the button's own textures
+-- never draw over it.
+local function Holder(label)
+	if not label.holder then
+		label.holder = CreateFrame("Frame", nil, label.btn)
+		label.holder:SetAllPoints(label.btn)
+		label.holder:SetFrameLevel(label.btn:GetFrameLevel() + 5)
+	end
+	return label.holder
+end
+
+-- The icon keeps the whole cell; the price goes on a strip UNDER it, in the
+-- room made by pushing the next row down (user, 2026-12-06).
+function Strip(label)
+	if label.fs then return end
+	local btn, holder = label.btn, Holder(label)
 	local bg = holder:CreateTexture(nil, "BACKGROUND")
 	bg:SetColorTexture(0, 0, 0, 0.85)
 	bg:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, 0)
@@ -387,14 +403,27 @@ local function PriceLabel(btn)
 	bg:SetDrawLayer("BACKGROUND", 1)
 	local fs = holder:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
 	fs:SetPoint("CENTER", bg, "CENTER", 0, 0)
-	-- Section look: a tint or dark veil over the icon and a 2 px frame round
-	-- the cell and its strip.
-	local dim = holder:CreateTexture(nil, "BACKGROUND", nil, 0)
-	dim:SetColorTexture(0, 0, 0, 1)
-	dim:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
-	dim:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
-	dim:Hide()
-	local edges = {}
+	label.fs, label.bg = fs, bg
+end
+
+-- Section look: a tint or dark veil over the icon and a 2 px frame round
+-- the cell and its strip.
+local function Veil(label, r, g, b, a)
+	local dim = label.dim
+	if not dim then
+		dim = Holder(label):CreateTexture(nil, "BACKGROUND", nil, 0)
+		dim:SetPoint("TOPLEFT", label.btn, "TOPLEFT", 1, -1)
+		dim:SetPoint("BOTTOMRIGHT", label.btn, "BOTTOMRIGHT", -1, 1)
+		label.dim = dim
+	end
+	dim:SetColorTexture(r, g, b, a)
+	dim:Show()
+end
+local function NoVeil(label) if label.dim then label.dim:Hide() end end
+
+local function Edges(label)
+	if label.edges then return label.edges end
+	local btn, holder, edges = label.btn, Holder(label), {}
 	local low = -ROOM
 	for i, pts in ipairs({
 		{ "TOPLEFT", 0, "TOPRIGHT", 0, true }, { "BOTTOMLEFT", low, "BOTTOMRIGHT", low, true },
@@ -404,41 +433,33 @@ local function PriceLabel(btn)
 		e:SetPoint(pts[1], btn, pts[1], 0, pts[2])
 		e:SetPoint(pts[3], btn, pts[3], 0, pts[4])
 		if pts[5] then e:SetHeight(2) else e:SetWidth(2) end
-		e:Hide()
 		edges[i] = e
 	end
-	btn.jdPrice = { fs = fs, bg = bg, dim = dim, edges = edges, holder = holder }
-	return btn.jdPrice
+	label.edges = edges
+	return edges
 end
 
 -- boxed: the Combined Backpack in sections, each with one frame of its own
 -- (ShowSnake); its items then keep the game's quality border, no frame or
 -- tint of ours, only Scrap's veil (user, 2026-12-07).
-local function Decorate(label, group, faint, boxed)
+function Decorate(label, group, faint, boxed)
 	local look = group and LOOK[group]
 	if boxed then
-		if look and look.veil and not faint then
-			label.dim:SetColorTexture(0, 0, 0, look.veil)
-			label.dim:Show()
-		else
-			label.dim:Hide()
-		end
-		for _, e in ipairs(label.edges) do e:Hide() end
+		if look and look.veil and not faint then Veil(label, 0, 0, 0, look.veil) else NoVeil(label) end
+		for _, e in ipairs(label.edges or {}) do e:Hide() end
 		return
 	end
 	if faint then
-		label.dim:Hide()
+		NoVeil(label)
 	elseif look and look.veil then
-		label.dim:SetColorTexture(0, 0, 0, look.veil)
-		label.dim:Show()
+		Veil(label, 0, 0, 0, look.veil)
 	elseif look and look.tint then
 		local c = look.color
-		label.dim:SetColorTexture(c[1], c[2], c[3], look.tint)
-		label.dim:Show()
+		Veil(label, c[1], c[2], c[3], look.tint)
 	else
-		label.dim:Hide()
+		NoVeil(label)
 	end
-	for _, e in ipairs(label.edges) do
+	for _, e in ipairs(look and Edges(label) or label.edges or {}) do
 		if look then
 			local c = look.color
 			e:SetColorTexture(c[1], c[2], c[3], faint and 0.35 or 0.95)
@@ -449,12 +470,15 @@ local function Decorate(label, group, faint, boxed)
 	end
 end
 
-local function HideLabel(label)
-	label.fs:Hide()
-	label.bg:Hide()
+function HideLabel(label)
+	if label.fs then
+		label.fs:Hide()
+		label.bg:Hide()
+	end
 	if label.trend then label.trend:Hide() end
 	Decorate(label, nil)
 end
+end -- do (what is drawn on a slot)
 
 local function HidePrices()
 	for _, btn in ipairs(Buttons()) do
@@ -735,7 +759,6 @@ local LABEL_H -- below, with the layout
 
 local function ShowPrices()
 	local shown = {}
-	local _, blockOf = VisualPlan()
 	for _, btn in ipairs(Buttons()) do
 		local bag, slot = BagOf(btn), btn:GetID()
 		local t = bag and slot and Item(bag, slot)
@@ -754,14 +777,14 @@ local function ShowPrices()
 			if t then
 				Decorate(label, Group(t, bag, slot), nil, boxed)
 			else
-				-- An empty cell inside a section's columns: the section's frame, faint.
-				Decorate(label, blockOf and bag and blockOf[bag .. ":" .. slot], true, boxed)
+				Decorate(label, nil, true, boxed)
 			end
 			-- The strip under every item (the icon sits above it), the price on it
 			-- when it sells.
 			-- None under ammo and shards in the Combined Backpack's rows
 			-- (LayoutCombined: their rows have no room for it).
-			if PRICES and t and not btn.jdHalf and not btn.jdNoStrip then label.bg:Show() else label.bg:Hide() end
+			if PRICES then Strip(label) end
+			if PRICES and t and not btn.jdHalf and not btn.jdNoStrip then label.bg:Show() elseif label.bg then label.bg:Hide() end
 			-- Dimmed by the bag search: no price on it (user, 2026-12-07).
 			local ov = btn.searchOverlay
 			local filtered = t and (t.isFiltered or (ov and ov.IsShown and ov:IsShown()))
@@ -775,7 +798,7 @@ local function ShowPrices()
 				label.fs:SetTextColor(1, 1, 1)
 				label.fs:SetText(NO_SALE)
 				label.fs:Show()
-			else
+			elseif label.fs then
 				label.fs:Hide()
 			end
 			-- No arrows of price moves (Auction House Assistant's) on the slots
@@ -1172,20 +1195,6 @@ end
 -- Items are no longer moved (user, 2026-12-07: moving them only while the
 -- bags were closed left them mixed every time the layout changed): the
 -- Combined Backpack shows every cell where its item belongs (VisualPlan).
-local function AutoSort()
-end
-
-local autoPending
-local function SoonAutoSort(delay)
-	if ns.Off() then return end -- turned off (Options)
-	if autoPending or sorting then return end
-	autoPending = true
-	C_Timer.After(delay or 0.6, function()
-		autoPending = false
-		local ok, err = pcall(AutoSort)
-		if not ok and BagAssistant_ReportError then BagAssistant_ReportError("BagValue auto", err) end
-	end)
-end
 
 -- ------------------------------------------------------------ a split stack
 -- Part of a stack split off and held on the cursor (user, 2026-12-24: with
@@ -2171,7 +2180,7 @@ local function LayoutCombined(frame)
 			elseif s and s.col then
 				placed = placed + 1
 				if b:GetFrameLevel() ~= level then b:SetFrameLevel(level) end
-				if b.jdPrice then b.jdPrice.fs:GetParent():SetFrameLevel(level + 5) end
+				if b.jdPrice and b.jdPrice.holder then b.jdPrice.holder:SetFrameLevel(level + 5) end
 				Put(b, x0 + s.col * dx, Y(s))
 				b.jdNoStrip = short[s.row] or nil
 				rows = math.max(rows, s.row + 1)
@@ -2339,7 +2348,7 @@ local function KeepReagentLevel(cb)
 			if b:GetFrameStrata() ~= strata then b:SetFrameStrata(strata) end
 			if b:GetFrameLevel() ~= want then
 				b:SetFrameLevel(want)
-				if b.jdPrice then b.jdPrice.fs:GetParent():SetFrameLevel(want + 5) end
+				if b.jdPrice and b.jdPrice.holder then b.jdPrice.holder:SetFrameLevel(want + 5) end
 			end
 		end
 	end
@@ -2370,6 +2379,8 @@ end
 -- height after.)
 local spreadPending
 local hiddenTill = {}
+-- Still unseen, waiting for our layout: BankView must not show it before.
+ns.bagHidden = function(fr) return hiddenTill[fr] end
 local function ShowAgain()
 	for fr in pairs(hiddenTill) do
 		hiddenTill[fr] = nil
@@ -2399,10 +2410,35 @@ ns.bagRelayout = SoonSpread
 -- The window's top stays where it is.
 local function SearchChanged()
 	local cb = ContainerFrameCombinedBags
-	if not (cb and cb:IsShown()) or AutoSortOff() or Searching() == (bagTab.whole or false) then return end
+	if not (cb and cb:IsShown()) or AutoSortOff() or Searching() == (bagTab.whole or false) then return end   -- not laid out anew
 	local l, t = cb:GetLeft(), cb:GetTop()
 	cb.jdKeepTop = l and t and { l, t } or nil
 	SoonSpread()
+	return true
+end
+
+-- An item's data came from the game: laid out again only for one in the bags,
+-- once for all that come within a moment (user, 2026-12-30: any item at all,
+-- anyone's, laid the open bag out).
+local ItemCame
+do
+local came
+function ItemCame(id)
+	if not id then return SoonSpread() end
+	if came then came[id] = true return end
+	came = { [id] = true }
+	C_Timer.After(0.1, function()
+		local ids = came
+		came = nil
+		if #BagFrames() == 0 then return end   -- laid out as they open
+		for bag = 0, REAGENT_BAG do
+			for slot = 1, NumSlots(bag) do
+				local t = Item(bag, slot)
+				if t and ids[t.itemID] then return SoonSpread() end
+			end
+		end
+	end)
+end
 end
 
 -- A stack split (the game's own split window, or anyone's call): the slot
@@ -2457,7 +2493,6 @@ local function OnBagShow(fr)
 	C_Timer.After(0.5, SoonSpread)
 	-- Opened mid-sort: let it finish out of sight next time instead.
 	if sorting and sortQuiet then StopSort() end
-	C_Timer.After(0, RefreshPrices)
 end
 
 local function OnBagHide()
@@ -2465,7 +2500,6 @@ local function OnBagHide()
 	C_Timer.After(0, function()
 		if #BagFrames() == 0 then
 			HidePrices()
-			SoonAutoSort(0.1)
 		else
 			RefreshPrices()
 		end
@@ -3111,7 +3145,7 @@ for _, e in ipairs({ "PLAYER_REGEN_ENABLED", "MERCHANT_CLOSED", "MAIL_CLOSED", "
 	"AUCTION_HOUSE_CLOSED", "TRADE_CLOSED", "PLAYER_ENTERING_WORLD", "INVENTORY_SEARCH_UPDATE" }) do
 	pcall(f.RegisterEvent, f, e)
 end
-f:SetScript("OnEvent", function(_, event)
+f:SetScript("OnEvent", function(_, event, item)
 	local ok, err = pcall(function()
 		if event == "PLAYER_LOGOUT" then
 			Dump()
@@ -3159,27 +3193,21 @@ f:SetScript("OnEvent", function(_, event)
 			-- Marking or unmarking an item in Scrap changes its sum and moves
 			-- the item into or out of the Scrap section.
 			if type(_G.Scrap) == "table" and type(_G.Scrap.ToggleJunk) == "function" then
-				hooksecurefunc(_G.Scrap, "ToggleJunk", function()
-					SoonRefresh()
-					SoonAutoSort(0.3)
-				end)
+				hooksecurefunc(_G.Scrap, "ToggleJunk", SoonRefresh)
 			end
 		elseif event == "INVENTORY_SEARCH_UPDATE" then
 			-- Typing in the bag search: prices off the dimmed items.
-			SoonRefresh()
-			SearchChanged()
-		elseif event == "BAG_UPDATE_DELAYED" or event == "GET_ITEM_INFO_RECEIVED" then
+			if not SearchChanged() then SoonRefresh() end
+		elseif event == "GET_ITEM_INFO_RECEIVED" then
+			ItemCame(item)
+		elseif event == "BAG_UPDATE_DELAYED" then
 			-- What was split has landed: its empty slot is not needed any more.
-			if event == "BAG_UPDATE_DELAYED" and split and not SplitHeld() then EndSplit() end
-			SoonRefresh()
-			SoonSpread()
-			-- Something new in the bags (not our own moves).
-			if event == "BAG_UPDATE_DELAYED" and not sorting then SoonAutoSort() end
+			if split and not SplitHeld() then EndSplit() end
+			SoonSpread()   -- the prices with it
 		else
 			-- Combat over, a vendor or mailbox closed: catch up, out of sight.
 			SinkBags()
 			SoonSpread()
-			SoonAutoSort(1)
 		end
 	end)
 	if not ok and BagAssistant_ReportError then BagAssistant_ReportError("BagValue", err) end

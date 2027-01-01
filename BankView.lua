@@ -1622,7 +1622,9 @@ end
 local function BagAlpha(a)
 	BagMouse(a > 0)
 	local cb = ContainerFrameCombinedBags
-	if cb and cb:IsShown() then cb:SetAlpha(a) end
+	-- Just opened, not laid out yet: BagValue shows it when it is (user,
+	-- 2026-12-30: all the items were seen for a frame, then the tab's).
+	if cb and cb:IsShown() and not (a > 0 and ns.bagHidden(cb)) then cb:SetAlpha(a) end
 	local reagent = (Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag) or 5
 	for i = 1, (NUM_CONTAINER_FRAMES or 13) do
 		local f = _G["ContainerFrame" .. i]
